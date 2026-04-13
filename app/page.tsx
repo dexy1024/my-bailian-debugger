@@ -1,65 +1,319 @@
-import Image from "next/image";
+"use client";
 
-export default function Home() {
-  return (
-    <div className="flex flex-col flex-1 items-center justify-center bg-zinc-50 font-sans dark:bg-black">
-      <main className="flex flex-1 w-full max-w-3xl flex-col items-center justify-between py-32 px-16 bg-white dark:bg-black sm:items-start">
-        <Image
-          className="dark:invert"
-          src="/next.svg"
-          alt="Next.js logo"
-          width={100}
-          height={20}
-          priority
-        />
-        <div className="flex flex-col items-center gap-6 text-center sm:items-start sm:text-left">
-          <h1 className="max-w-xs text-3xl font-semibold leading-10 tracking-tight text-black dark:text-zinc-50">
-            To get started, edit the page.tsx file.
-          </h1>
-          <p className="max-w-md text-lg leading-8 text-zinc-600 dark:text-zinc-400">
-            Looking for a starting point or more instructions? Head over to{" "}
-            <a
-              href="https://vercel.com/templates?framework=next.js&utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              className="font-medium text-zinc-950 dark:text-zinc-50"
-            >
-              Templates
-            </a>{" "}
-            or the{" "}
-            <a
-              href="https://nextjs.org/learn?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              className="font-medium text-zinc-950 dark:text-zinc-50"
-            >
-              Learning
-            </a>{" "}
-            center.
-          </p>
-        </div>
-        <div className="flex flex-col gap-4 text-base font-medium sm:flex-row">
-          <a
-            className="flex h-12 w-full items-center justify-center gap-2 rounded-full bg-foreground px-5 text-background transition-colors hover:bg-[#383838] dark:hover:bg-[#ccc] md:w-[158px]"
-            href="https://vercel.com/new?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            <Image
-              className="dark:invert"
-              src="/vercel.svg"
-              alt="Vercel logomark"
-              width={16}
-              height={16}
-            />
-            Deploy Now
-          </a>
-          <a
-            className="flex h-12 w-full items-center justify-center rounded-full border border-solid border-black/[.08] px-5 transition-colors hover:border-transparent hover:bg-black/[.04] dark:border-white/[.145] dark:hover:bg-[#1a1a1a] md:w-[158px]"
-            href="https://nextjs.org/docs?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            Documentation
-          </a>
-        </div>
-      </main>
-    </div>
+import { useMemo, useState } from "react";
+import { preprocessSTTData } from "@/app/lib/stt-processor";
+
+type ChatApiResponse = {
+  success: boolean;
+  data?: unknown;
+  error?: string;
+  processedText?: string;
+};
+
+type ResultState = {
+  loading: boolean;
+  error: string | null;
+  data: unknown;
+};
+
+type DiffLine = {
+  type: "same" | "changed" | "rawOnly" | "processedOnly";
+  raw: string;
+  processed: string;
+};
+
+const EMPTY_RESULT: ResultState = {
+  loading: false,
+  error: null,
+  data: null,
+};
+
+export default function Page() {
+  const [text, setText] = useState("");
+  const [processedText, setProcessedText] = useState("");
+  const [rawResult, setRawResult] = useState<ResultState>(EMPTY_RESULT);
+  const [processedResult, setProcessedResult] = useState<ResultState>(EMPTY_RESULT);
+
+  const callChatApi = async (inputText: string, skipPreprocess: boolean) => {
+    const response = await fetch("/api/chat", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ text: inputText, skipPreprocess }),
+    });
+    const payload = (await response.json()) as ChatApiResponse;
+    if (!response.ok || !payload.success) {
+      throw new Error(payload.error ?? `请求失败（HTTP ${response.status}）`);
+    }
+    return payload;
+  };
+
+  const handleSend = async () => {
+    if (!text.trim() || rawResult.loading || processedResult.loading) return;
+    const rawInput = text.trim();
+    const localProcessedText = preprocessSTTData(rawInput).trim() || rawInput;
+
+    setProcessedText(localProcessedText);
+    setRawResult({ loading: true, error: null, data: null });
+    setProcessedResult({ loading: true, error: null, data: null });
+
+    const [rawResponse, processedResponse] = await Promise.allSettled([
+      callChatApi(rawInput, true),
+      callChatApi(localProcessedText, false),
+    ]);
+
+    if (rawResponse.status === "fulfilled") {
+      setRawResult({ loading: false, error: null, data: rawResponse.value.data ?? null });
+    } else {
+      setRawResult({
+        loading: false,
+        error: rawResponse.reason instanceof Error ? rawResponse.reason.message : "请求异常",
+        data: null,
+      });
+    }
+
+    if (processedResponse.status === "fulfilled") {
+      setProcessedResult({
+        loading: false,
+        error: null,
+        data: processedResponse.value.data ?? null,
+      });
+      setProcessedText(processedResponse.value.processedText ?? localProcessedText);
+    } else {
+      setProcessedResult({
+        loading: false,
+        error: processedResponse.reason instanceof Error ? processedResponse.reason.message : "请求异常",
+        data: null,
+      });
+    }
+  };
+
+  const rawJsonText = JSON.stringify(rawResult.data ?? { tip: "等待请求结果..." }, null, 2);
+  const processedJsonText = JSON.stringify(
+    processedResult.data ?? { tip: "等待请求结果..." },
+    null,
+    2
   );
+  const diffLines = useMemo(
+    () => buildLineDiffLCS(rawJsonText, processedJsonText),
+    [rawJsonText, processedJsonText]
+  );
+
+  return (
+    <main className="min-h-screen bg-slate-950 text-slate-100">
+      <div className="grid h-[100svh] min-h-[640px] grid-cols-2 grid-rows-2 gap-px bg-slate-800/70">
+        <section className="flex min-h-0 min-w-0 flex-col bg-slate-900/70 p-6">
+          <div className="mb-4">
+            <h1 className="font-mono text-xl font-semibold tracking-wide text-cyan-300">
+              1. STT 文本输入
+            </h1>
+            <p className="mt-2 text-sm text-slate-400">输入原始 STT 文本，点击后并行调用两条链路。</p>
+          </div>
+
+          <textarea
+            value={text}
+            onChange={(event) => {
+              const nextText = event.target.value;
+              setText(nextText);
+              const nextProcessed = preprocessSTTData(nextText).trim() || nextText.trim();
+              setProcessedText(nextProcessed);
+            }}
+            placeholder="请输入需要调试的文本..."
+            className="debug-scroll min-h-0 flex-1 resize-none overflow-auto rounded-xl border border-slate-700 bg-slate-950/90 p-4 font-mono text-sm leading-6 text-slate-100 outline-none transition focus:border-cyan-400 focus:ring-2 focus:ring-cyan-500/30"
+          />
+
+          <button
+            type="button"
+            onClick={handleSend}
+            disabled={!text.trim() || rawResult.loading || processedResult.loading}
+            className="mt-6 h-12 rounded-xl bg-cyan-500 px-5 font-semibold text-slate-950 transition hover:bg-cyan-400 disabled:cursor-not-allowed disabled:bg-cyan-800 disabled:text-cyan-100/70"
+          >
+            {rawResult.loading || processedResult.loading ? "并行请求中..." : "发送到百炼（并行对比）"}
+          </button>
+        </section>
+
+        <section className="flex min-h-0 min-w-0 flex-col bg-[#0b1220] p-6">
+          <h2 className="mb-4 font-mono text-xl font-semibold tracking-wide text-emerald-300">
+            2. 预处理之后的文本
+          </h2>
+          <div className="debug-scroll min-h-0 flex-1 overflow-auto rounded-xl border border-slate-700 bg-[#0a0f1a] p-4">
+            <pre className="m-0 whitespace-pre-wrap break-words text-sm leading-6 text-slate-200">
+              <code>{processedText || "等待输入..."}</code>
+            </pre>
+          </div>
+        </section>
+
+        <section className="flex min-h-0 min-w-0 flex-col bg-[#0b1220] p-6">
+          <h2 className="mb-4 font-mono text-xl font-semibold tracking-wide text-cyan-300">
+            3. 用 1 的输入调用百炼 API 的 JSON 输出
+          </h2>
+          <div className="debug-scroll min-h-0 flex-1 overflow-auto rounded-xl border border-slate-700 bg-[#0a0f1a] p-4">
+            {rawResult.error ? (
+              <pre className="m-0 text-sm leading-6 text-rose-300">{rawResult.error}</pre>
+            ) : (
+              <pre className="m-0 text-sm leading-6 text-slate-200">
+                <code>
+                  {JSON.stringify(
+                    rawResult.loading
+                      ? { tip: "请求中...", mode: "raw" }
+                      : rawResult.data ?? { tip: "等待请求结果..." },
+                    null,
+                    2
+                  )}
+                </code>
+              </pre>
+            )}
+          </div>
+        </section>
+
+        <section className="flex min-h-0 min-w-0 flex-col bg-[#0b1220] p-6">
+          <h2 className="mb-4 font-mono text-xl font-semibold tracking-wide text-emerald-300">
+            4. 用 2 的输入调用百炼 API 的 JSON 输出
+          </h2>
+          <div className="debug-scroll min-h-0 flex-1 overflow-auto rounded-xl border border-slate-700 bg-[#0a0f1a] p-4">
+            {processedResult.error ? (
+              <pre className="m-0 text-sm leading-6 text-rose-300">{processedResult.error}</pre>
+            ) : (
+              <pre className="m-0 text-sm leading-6 text-slate-200">
+                <code>
+                  {JSON.stringify(
+                    processedResult.loading
+                      ? { tip: "请求中...", mode: "processed" }
+                      : processedResult.data ?? { tip: "等待请求结果..." },
+                    null,
+                    2
+                  )}
+                </code>
+              </pre>
+            )}
+          </div>
+        </section>
+      </div>
+
+      <section
+        aria-label="3 与 4 的 JSON 差异对比"
+        className="border-t border-slate-700/80 bg-[#070d16] px-6 py-8"
+      >
+        <h2 className="mb-4 font-mono text-lg font-semibold tracking-wide text-amber-300">
+          差异对比模块（3 vs 4 · LCS 行对齐）
+        </h2>
+        <p className="mb-4 text-sm text-slate-500">
+          向下滚动页面即可查看；与上方四象限独立，便于全宽对照。
+        </p>
+        <div className="overflow-x-auto rounded-xl border border-slate-700 bg-[#09101b] p-4">
+          <div className="min-w-[min(100%,720px)] font-mono text-xs leading-5">
+            <div className="mb-2 grid grid-cols-2 gap-4 border-b border-slate-700/80 pb-2 text-slate-400">
+              <div>3（原文调用）</div>
+              <div>4（预处理调用）</div>
+            </div>
+            {diffLines.map((line, index) => (
+              <div
+                key={`${index}-${line.type}-${line.raw.slice(0, 24)}-${line.processed.slice(0, 24)}`}
+                className="grid grid-cols-2 gap-4 border-b border-slate-800/80 py-1 last:border-b-0"
+              >
+                <pre
+                  className={`m-0 whitespace-pre-wrap break-words rounded px-1 ${
+                    line.type === "same"
+                      ? "text-slate-300"
+                      : line.type === "changed" || line.type === "rawOnly"
+                        ? "bg-cyan-950/50 text-cyan-200"
+                        : "text-slate-500"
+                  }`}
+                >
+                  <code>{line.raw || " "}</code>
+                </pre>
+                <pre
+                  className={`m-0 whitespace-pre-wrap break-words rounded px-1 ${
+                    line.type === "same"
+                      ? "text-slate-300"
+                      : line.type === "changed" || line.type === "processedOnly"
+                        ? "bg-emerald-950/50 text-emerald-200"
+                        : "text-slate-500"
+                  }`}
+                >
+                  <code>{line.processed || " "}</code>
+                </pre>
+              </div>
+            ))}
+          </div>
+        </div>
+      </section>
+    </main>
+  );
+}
+
+/**
+ * 基于最长公共子序列（LCS）的行级 diff：对齐插入/删除，比按索引逐行对比更准确。
+ * 相邻的「仅左删 + 仅右增」会合并为一行 `changed`，便于阅读替换型差异。
+ */
+function buildLineDiffLCS(rawText: string, processedText: string): DiffLine[] {
+  const a = rawText.split("\n");
+  const b = processedText.split("\n");
+  const n = a.length;
+  const m = b.length;
+
+  const dp: number[][] = Array.from({ length: n + 1 }, () =>
+    Array.from({ length: m + 1 }, () => 0)
+  );
+  for (let i = 1; i <= n; i += 1) {
+    for (let j = 1; j <= m; j += 1) {
+      if (a[i - 1] === b[j - 1]) {
+        dp[i][j] = dp[i - 1][j - 1] + 1;
+      } else {
+        dp[i][j] = Math.max(dp[i - 1][j], dp[i][j - 1]);
+      }
+    }
+  }
+
+  type Op =
+    | { kind: "match"; line: string }
+    | { kind: "del"; line: string }
+    | { kind: "ins"; line: string };
+
+  const stack: Op[] = [];
+  let i = n;
+  let j = m;
+  while (i > 0 || j > 0) {
+    if (i > 0 && j > 0 && a[i - 1] === b[j - 1]) {
+      stack.push({ kind: "match", line: a[i - 1] });
+      i -= 1;
+      j -= 1;
+    } else if (j > 0 && (i === 0 || dp[i][j - 1] >= dp[i - 1][j])) {
+      stack.push({ kind: "ins", line: b[j - 1] });
+      j -= 1;
+    } else if (i > 0) {
+      stack.push({ kind: "del", line: a[i - 1] });
+      i -= 1;
+    } else {
+      stack.push({ kind: "ins", line: b[j - 1] });
+      j -= 1;
+    }
+  }
+
+  const ops = stack.reverse();
+  const rows: DiffLine[] = [];
+  let k = 0;
+  while (k < ops.length) {
+    const op = ops[k];
+    if (op.kind === "match") {
+      rows.push({ type: "same", raw: op.line, processed: op.line });
+      k += 1;
+    } else if (op.kind === "del" && k + 1 < ops.length && ops[k + 1].kind === "ins") {
+      rows.push({
+        type: "changed",
+        raw: op.line,
+        processed: ops[k + 1].line,
+      });
+      k += 2;
+    } else if (op.kind === "del") {
+      rows.push({ type: "rawOnly", raw: op.line, processed: "" });
+      k += 1;
+    } else {
+      rows.push({ type: "processedOnly", raw: "", processed: op.line });
+      k += 1;
+    }
+  }
+
+  return rows;
 }
