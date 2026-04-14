@@ -2,23 +2,27 @@
  * 资深全栈 STT 文本预处理器
  * 目标：在不丢失上下文的前提下，最大化提升信息密度，降低 Token 消耗
  */
+
+/** 发言者标签：半角 [发言人 1] 或钉钉等导出的全角 【发言人 1】 */
+const SPEAKER_WRAP = String.raw`(?:\[([^\]]+)\]|【([^】]+)】)`;
+
 export function preprocessSTTData(rawText: string): string {
   // 1. 移除无关的“时长”统计行 (半角/全角冒号均可，例如 *时长: 13秒* / *时长：13秒*)
   let processed = rawText.replace(/\*时长[:：]\s*\d+秒\*/g, "");
 
-  // 2. 去掉 Markdown 头部元数据：优先从首个「### […]」起算，避免仅用首个 --- 时误把正文分段线当成文件头
-  const headerCut = processed.search(/###\s*\[/);
+  // 2. 去掉 Markdown 头部元数据：优先从首个「### […]/### 【…】」起算，避免仅用首个 --- 时误把正文分段线当成文件头
+  const headerCut = processed.search(/###\s*(?:\[|【)/);
   if (headerCut !== -1) {
     processed = processed.slice(headerCut);
   } else {
     const plainSpeaker = processed.search(
-      /\n\[[^\]]+\]\s+\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}:\d{2}/
+      new RegExp(String.raw`\n${SPEAKER_WRAP}\s+\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}:\d{2}`)
     );
     if (plainSpeaker !== -1) {
       processed = processed.slice(plainSpeaker + 1);
     } else {
       const atStart = processed.match(
-        /^\[[^\]]+\]\s+\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}:\d{2}/m
+        new RegExp(String.raw`^${SPEAKER_WRAP}\s+\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}:\d{2}`, "m")
       );
       if (atStart?.index !== undefined) {
         processed = processed.slice(atStart.index);
@@ -34,11 +38,11 @@ export function preprocessSTTData(rawText: string): string {
   // 3. 块状对话 → 紧凑单行；段落之间为 \n\n---\n\n
   const untilNextBlock = String.raw`([\s\S]*?)(?=\n\s*---\s*\n|\n\s*---\s*$|$)`;
   const dialogueWithHeading = new RegExp(
-    String.raw`###\s*\[([^\]]+)\]\s+(\d{4}-\d{2}-\d{2})\s+(\d{2}:\d{2}:\d{2})\s+${untilNextBlock}`,
+    String.raw`###\s*${SPEAKER_WRAP}\s+(\d{4}-\d{2}-\d{2})\s+(\d{2}:\d{2}:\d{2})\s+${untilNextBlock}`,
     "g"
   );
   const dialoguePlain = new RegExp(
-    String.raw`(?:^|\n)\[([^\]]+)\]\s+(\d{4}-\d{2}-\d{2})\s+(\d{2}:\d{2}:\d{2})\s+${untilNextBlock}`,
+    String.raw`(?:^|\n)${SPEAKER_WRAP}\s+(\d{4}-\d{2}-\d{2})\s+(\d{2}:\d{2}:\d{2})\s+${untilNextBlock}`,
     "g"
   );
 
@@ -47,9 +51,9 @@ export function preprocessSTTData(rawText: string): string {
     const dialogues: Dialogue[] = [];
     let match: RegExpExecArray | null;
     while ((match = re.exec(processed)) !== null) {
-      const speaker = match[1].trim();
-      const time = match[3].trim();
-      const text = match[4].replace(/\s+/g, " ").trim();
+      const speaker = (match[1] ?? match[2] ?? "").trim();
+      const time = match[4].trim();
+      const text = match[5].replace(/\s+/g, " ").trim();
       if (text.length > 0) {
         dialogues.push({ speaker, time, text });
       }

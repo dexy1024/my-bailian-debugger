@@ -74,6 +74,8 @@ export async function POST(request: Request) {
 
     const processedText = preprocessSTTData(text);
     const promptText = skipPreprocess ? text : processedText.trim() || text;
+    /** 回传给前端展示用：预处理器未识别出段落时也不要返回空串，避免覆盖本地已算好的文案 */
+    const processedTextOut = processedText.trim() || text;
     const requestMode = skipPreprocess ? "raw" : "processed";
     console.info(
       JSON.stringify({
@@ -130,7 +132,7 @@ export async function POST(request: Request) {
           error:
             (bailianJson as { message?: string })?.message ||
             `百炼接口请求失败，HTTP ${bailianResp.status}`,
-          processedText,
+          processedText: processedTextOut,
         },
         { status: 502 }
       );
@@ -156,7 +158,7 @@ export async function POST(request: Request) {
           error: `百炼返回中未找到 out_put 字段，返回顶层字段: ${Object.keys(
             bailianJson as Record<string, unknown>
           ).join(", ")}`,
-          processedText,
+          processedText: processedTextOut,
         },
         { status: 500 }
       );
@@ -176,7 +178,7 @@ export async function POST(request: Request) {
           requestId,
         })
       );
-      return NextResponse.json({ success: true, data: parsed, processedText });
+      return NextResponse.json({ success: true, data: parsed, processedText: processedTextOut });
     } catch (parseError) {
       console.info(
         JSON.stringify({
@@ -196,7 +198,7 @@ export async function POST(request: Request) {
           error: `out_put JSON 解析失败: ${
             parseError instanceof Error ? parseError.message : "未知错误"
           }`,
-          processedText,
+          processedText: processedTextOut,
         },
         { status: 500 }
       );

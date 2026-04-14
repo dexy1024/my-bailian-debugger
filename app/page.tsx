@@ -79,7 +79,12 @@ export default function Page() {
         error: null,
         data: processedResponse.value.data ?? null,
       });
-      setProcessedText(processedResponse.value.processedText ?? localProcessedText);
+      const echoedProcessed = processedResponse.value.processedText;
+      setProcessedText(
+        typeof echoedProcessed === "string" && echoedProcessed.trim() !== ""
+          ? echoedProcessed
+          : localProcessedText
+      );
     } else {
       setProcessedResult({
         loading: false,
