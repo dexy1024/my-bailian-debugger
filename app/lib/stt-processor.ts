@@ -35,8 +35,9 @@ export function preprocessSTTData(rawText: string): string {
     }
   }
 
-  // 3. 块状对话 → 紧凑单行；段落之间为 \n\n---\n\n
-  const untilNextBlock = String.raw`([\s\S]*?)(?=\n\s*---\s*\n|\n\s*---\s*$|$)`;
+  // 3. 块状对话 → 紧凑单行；遇到分割线或下一条发言人标题时截断
+  const untilNextBlock =
+    String.raw`([\s\S]*?)(?=\n\s*---\s*\n|\n\s*---\s*$|\n\s*###\s*(?:\[|【)|\n\s*(?:\[|【)[^\n\]】]+(?:\]|】)\s+\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}:\d{2}|$)`;
   const dialogueWithHeading = new RegExp(
     String.raw`###\s*${SPEAKER_WRAP}\s+(\d{4}-\d{2}-\d{2})\s+(\d{2}:\d{2}:\d{2})\s+${untilNextBlock}`,
     "g"
@@ -66,20 +67,14 @@ export function preprocessSTTData(rawText: string): string {
     dialogues = extract(dialoguePlain);
   }
 
-  // 4. 同源合并与极短无意义词过滤
+  // 4. 极短无意义词过滤（保留原始分段换行，不再做同发言人跨段合并）
   const finalDialogues: string[] = [];
-  let prevSpeaker = "";
 
   for (const item of dialogues) {
     const isJunk = /^(呃|啊|嗯|那个|这个)$/.test(item.text);
     if (isJunk) continue;
 
-    if (item.speaker === prevSpeaker && finalDialogues.length > 0) {
-      finalDialogues[finalDialogues.length - 1] += ` ${item.text}`;
-    } else {
-      finalDialogues.push(`[${item.time}] ${item.speaker}: ${item.text}`);
-      prevSpeaker = item.speaker;
-    }
+    finalDialogues.push(`[${item.time}] ${item.speaker}: ${item.text}`);
   }
 
   return finalDialogues.join("\n");

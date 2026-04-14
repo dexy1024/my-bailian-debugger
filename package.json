@@ -7,10 +7,12 @@
     "restart:dev": "bash ./scripts/restart-dev.sh",
     "build": "next build",
     "start": "next start",
-    "lint": "eslint"
+    "lint": "eslint",
+    "test:name-cleaner": "tsx scripts/test-name-cleaner.ts"
   },
   "dependencies": {
     "next": "16.2.3",
+    "pinyin-pro": "^3.28.1",
     "react": "19.2.4",
     "react-dom": "19.2.4"
   },
@@ -22,6 +24,7 @@
     "eslint": "^9",
     "eslint-config-next": "16.2.3",
     "tailwindcss": "^4",
+    "tsx": "^4.21.0",
     "typescript": "^5"
   }
 }

@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { cleanModelOutputObject, loadEmployeeRosterFromEnv } from "@/app/lib/name-cleaner";
 import { preprocessSTTData } from "@/app/lib/stt-processor";
 
 type BailianResponse = {
@@ -178,7 +179,25 @@ export async function POST(request: Request) {
           requestId,
         })
       );
-      return NextResponse.json({ success: true, data: parsed, processedText: processedTextOut });
+      const employeeRoster = loadEmployeeRosterFromEnv();
+      const cleaned =
+        typeof parsed === "object" && parsed !== null
+          ? cleanModelOutputObject(parsed as Record<string, unknown>, {
+              employeeNames: employeeRoster,
+              genericWords: ["大家", "全体", "null", "unknown"],
+            })
+          : { data: parsed, stats: { roleMappingRenamedCount: 0, assigneeRenamedCount: 0 } };
+
+      console.info(
+        JSON.stringify({
+          tag: "name_cleaning",
+          employeeCount: employeeRoster.length,
+          roleMappingRenamedCount: cleaned.stats.roleMappingRenamedCount,
+          assigneeRenamedCount: cleaned.stats.assigneeRenamedCount,
+        })
+      );
+
+      return NextResponse.json({ success: true, data: cleaned.data, processedText: processedTextOut });
     } catch (parseError) {
       console.info(
         JSON.stringify({

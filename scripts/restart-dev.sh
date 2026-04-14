@@ -13,7 +13,7 @@ kill_port_process() {
   pids="$(lsof -ti tcp:"$port" || true)"
 
   if [ -n "$pids" ]; then
-    echo "释放端口 $port，占用进程: $pids"
+    echo "释放端口 ${port}，占用进程: ${pids}"
     # 先温和终止，给进程一点清理时间
     kill $pids || true
     sleep 1
@@ -21,11 +21,11 @@ kill_port_process() {
     local remain
     remain="$(lsof -ti tcp:"$port" || true)"
     if [ -n "$remain" ]; then
-      echo "端口 $port 仍被占用，强制终止: $remain"
+      echo "端口 ${port} 仍被占用，强制终止: ${remain}"
       kill -9 $remain || true
     fi
   else
-    echo "端口 $port 当前空闲"
+    echo "端口 ${port} 当前空闲"
   fi
 }
 

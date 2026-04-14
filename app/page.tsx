@@ -56,12 +56,13 @@ export default function Page() {
 
     setProcessedText(localProcessedText);
     setRawResult({ loading: true, error: null, data: null });
-    setProcessedResult({ loading: true, error: null, data: null });
+    setProcessedResult({
+      loading: false,
+      error: null,
+      data: { tip: "已暂停调用（预处理链路）", mode: "processed_disabled" },
+    });
 
-    const [rawResponse, processedResponse] = await Promise.allSettled([
-      callChatApi(rawInput, true),
-      callChatApi(localProcessedText, false),
-    ]);
+    const [rawResponse] = await Promise.allSettled([callChatApi(rawInput, true)]);
 
     if (rawResponse.status === "fulfilled") {
       setRawResult({ loading: false, error: null, data: rawResponse.value.data ?? null });
@@ -73,25 +74,6 @@ export default function Page() {
       });
     }
 
-    if (processedResponse.status === "fulfilled") {
-      setProcessedResult({
-        loading: false,
-        error: null,
-        data: processedResponse.value.data ?? null,
-      });
-      const echoedProcessed = processedResponse.value.processedText;
-      setProcessedText(
-        typeof echoedProcessed === "string" && echoedProcessed.trim() !== ""
-          ? echoedProcessed
-          : localProcessedText
-      );
-    } else {
-      setProcessedResult({
-        loading: false,
-        error: processedResponse.reason instanceof Error ? processedResponse.reason.message : "请求异常",
-        data: null,
-      });
-    }
   };
 
   const rawJsonText = JSON.stringify(rawResult.data ?? { tip: "等待请求结果..." }, null, 2);
@@ -113,7 +95,7 @@ export default function Page() {
             <h1 className="font-mono text-xl font-semibold tracking-wide text-cyan-300">
               1. STT 文本输入
             </h1>
-            <p className="mt-2 text-sm text-slate-400">输入原始 STT 文本，点击后并行调用两条链路。</p>
+            <p className="mt-2 text-sm text-slate-400">输入原始 STT 文本，点击后调用原文链路。</p>
           </div>
 
           <textarea
@@ -134,7 +116,7 @@ export default function Page() {
             disabled={!text.trim() || rawResult.loading || processedResult.loading}
             className="mt-6 h-12 rounded-xl bg-cyan-500 px-5 font-semibold text-slate-950 transition hover:bg-cyan-400 disabled:cursor-not-allowed disabled:bg-cyan-800 disabled:text-cyan-100/70"
           >
-            {rawResult.loading || processedResult.loading ? "并行请求中..." : "发送到百炼（并行对比）"}
+            {rawResult.loading || processedResult.loading ? "请求中..." : "发送到百炼（仅原文链路）"}
           </button>
         </section>
 
@@ -174,7 +156,7 @@ export default function Page() {
 
         <section className="flex min-h-0 min-w-0 flex-col bg-[#0b1220] p-6">
           <h2 className="mb-4 font-mono text-xl font-semibold tracking-wide text-emerald-300">
-            4. 用 2 的输入调用百炼 API 的 JSON 输出
+            4. 用 2 的输入调用百炼 API 的 JSON 输出（已暂停）
           </h2>
           <div className="debug-scroll min-h-0 flex-1 overflow-auto rounded-xl border border-slate-700 bg-[#0a0f1a] p-4">
             {processedResult.error ? (
