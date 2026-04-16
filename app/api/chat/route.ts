@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { cleanModelOutputObject, loadEmployeeRosterFromEnv } from "@/app/lib/name-cleaner";
+import { cleanModelOutputObject, loadEmployeeRoster } from "@/app/lib/name-cleaner";
 import { preprocessSTTData } from "@/app/lib/stt-processor";
 
 type BailianResponse = {
@@ -98,9 +98,11 @@ export async function POST(request: Request) {
           "Content-Type": "application/json",
           Authorization: `Bearer ${apiKey}`,
         },
+        // 工作流节点用内置 query；应用入口仍校验 Prompt，需同时传入同一段文本
         body: JSON.stringify({
           input: {
-            prompt: promptText,
+            query: promptText,
+            Prompt: promptText,
           },
           parameters: {},
           debug: {},
@@ -179,20 +181,21 @@ export async function POST(request: Request) {
           requestId,
         })
       );
-      const employeeRoster = loadEmployeeRosterFromEnv();
+      const employeeRoster = loadEmployeeRoster();
       const cleaned =
         typeof parsed === "object" && parsed !== null
           ? cleanModelOutputObject(parsed as Record<string, unknown>, {
-              employeeNames: employeeRoster,
+              employees: employeeRoster,
               genericWords: ["大家", "全体", "null", "unknown"],
             })
-          : { data: parsed, stats: { roleMappingRenamedCount: 0, assigneeRenamedCount: 0 } };
+          : { data: parsed, stats: { roleMappingRenamedCount: 0, roleMappingPositionUpdatedCount: 0, assigneeRenamedCount: 0 } };
 
       console.info(
         JSON.stringify({
           tag: "name_cleaning",
           employeeCount: employeeRoster.length,
           roleMappingRenamedCount: cleaned.stats.roleMappingRenamedCount,
+          roleMappingPositionUpdatedCount: cleaned.stats.roleMappingPositionUpdatedCount,
           assigneeRenamedCount: cleaned.stats.assigneeRenamedCount,
         })
       );
