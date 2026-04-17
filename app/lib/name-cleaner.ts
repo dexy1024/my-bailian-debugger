@@ -240,6 +240,21 @@ function replaceNamesInText(
   return { cleanedText, replacedCount };
 }
 
+/** 英文优先级档位转为中文；已是高/中/低或未知文案则原样返回 */
+function normalizePriorityToChinese(raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed) return raw;
+  if (trimmed === "高" || trimmed === "中" || trimmed === "低") return trimmed;
+
+  const key = trimmed.toLowerCase();
+  const map: Record<string, string> = {
+    high: "高",
+    medium: "中",
+    low: "低",
+  };
+  return map[key] ?? trimmed;
+}
+
 function isObjectRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
@@ -337,6 +352,10 @@ export function cleanModelOutputObject<T extends Record<string, unknown>>(
           cleanedTodo[field] = cleanedText;
           stats.descriptionReplacedCount += replacedCount;
         }
+      }
+
+      if (typeof cleanedTodo.priority === "string") {
+        cleanedTodo.priority = normalizePriorityToChinese(cleanedTodo.priority);
       }
 
       return cleanedTodo;

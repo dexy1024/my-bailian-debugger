@@ -67,13 +67,15 @@ if (cleanedResult.success) {
   assert.equal(todos[4].assignee, "Unknown");
 
   // task_description 人名替换（第6条）
-  const todo5 = todos[5] as { assignee: string; task_description?: string };
+  const todo5 = todos[5] as { assignee: string; task_description?: string; priority?: string };
   assert.equal(todo5.task_description, "配合史佳与喜梅落实美妆抖音线上营销动作", "task_description 中的人名应被替换");
   assert.equal(todo5.assignee, "美妆营运团队/喜梅", "assignee 中的西梅也应被替换");
+  assert.equal(todo5.priority, "中", "Medium 应规范为中文「中」");
   const todo6 = todos[6];
   assert.equal(todo6.description, "对接蒙蒙获取资源，协调喜梅推进执行", "description 字段中的人名应被替换");
-  const todo7 = todos[7];
+  const todo7 = todos[7] as { assignee: string[]; priority?: string };
   assert.deepEqual(todo7.assignee, ["营运部", "蒙蒙"], "assignee 数组中的人名应被替换");
+  assert.equal(todo7.priority, "高", "High 应规范为中文「高」");
 
   console.log("统计:", cleanedResult.stats);
   assert.equal(cleanedResult.stats.roleMappingRenamedCount, 3, "应校正 3 个人名");
