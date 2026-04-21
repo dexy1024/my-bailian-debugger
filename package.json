@@ -8,7 +8,8 @@
     "build": "next build",
     "start": "next start",
     "lint": "eslint",
-    "test:name-cleaner": "tsx scripts/test-name-cleaner.ts"
+    "test:name-cleaner": "tsx scripts/test-name-cleaner.ts",
+    "test:golden": "tsx scripts/validate-golden.ts"
   },
   "dependencies": {
     "next": "16.2.3",

@@ -17,6 +17,9 @@ const DEFAULT_GENERIC_WORDS = new Set([
   "n/a",
 ]);
 
+/** 默认从 role_mapping 剔除的键：组织/团队名（非自然人） */
+const DEFAULT_EXCLUDE_ROLE_MAPPING_KEYS = new Set(["美妆团"]);
+
 export type EmployeeInfo = {
   name: string;
   title: string;
@@ -25,6 +28,7 @@ export type EmployeeInfo = {
 export type NameCleanerStats = {
   roleMappingRenamedCount: number;
   roleMappingPositionUpdatedCount: number;
+  roleMappingDroppedCount: number; // role_mapping 中剔除的非人名键（团队/发言人占位等）
   assigneeRenamedCount: number;
   descriptionReplacedCount: number; // 任务文本字段中替换的人名数（task_description/description）
 };
@@ -32,6 +36,8 @@ export type NameCleanerStats = {
 type NameCleanerOptions = {
   employees: EmployeeInfo[];
   genericWords?: string[];
+  /** 额外从 role_mapping 中剔除的 key（团队/组织名等，非花名册人名） */
+  excludeRoleMappingKeys?: string[];
 };
 
 type NameCleanerResult<T> = {
@@ -46,6 +52,37 @@ function normalizeRawName(input: string): string {
 export function stripNameSuffix(input: string): string {
   const normalized = normalizeRawName(input);
   return normalized.replace(NAME_SUFFIX_RE, "").trim();
+}
+
+function isSttSpeakerRoleKey(key: string): boolean {
+  const t = key.trim();
+  return /^发言人\s*\d+\s*$/u.test(t);
+}
+
+function buildRosterNameSet(employees: EmployeeInfo[]): Set<string> {
+  const set = new Set<string>();
+  for (const emp of employees) {
+    const n = stripNameSuffix(emp.name);
+    if (n) set.add(n);
+  }
+  return set;
+}
+
+/**
+ * role_mapping 的 key 是否应剔除：团队名、STT 发言人占位等（花名册人名不剔除）
+ */
+function shouldExcludeRoleMappingKey(
+  rawKey: string,
+  rosterNames: Set<string>,
+  extraExclude: Set<string>
+): boolean {
+  const t = rawKey.trim();
+  if (!t) return true;
+  if (rosterNames.has(t) || rosterNames.has(stripNameSuffix(t))) return false;
+  if (isSttSpeakerRoleKey(t)) return true;
+  if (DEFAULT_EXCLUDE_ROLE_MAPPING_KEYS.has(t)) return true;
+  if (extraExclude.has(t)) return true;
+  return false;
 }
 
 function normalizeGenericWord(input: string): string {
@@ -270,12 +307,26 @@ export function cleanModelOutputObject<T extends Record<string, unknown>>(
   }
 
   const { pinyinToNameMap, nameToPositionMap } = initEmployeeMaps(options.employees);
-  const stats: NameCleanerStats = { roleMappingRenamedCount: 0, roleMappingPositionUpdatedCount: 0, assigneeRenamedCount: 0, descriptionReplacedCount: 0 };
+  const rosterNames = buildRosterNameSet(options.employees);
+  const extraRoleKeyExclude = new Set((options.excludeRoleMappingKeys ?? []).map((k) => k.trim()).filter(Boolean));
+
+  const stats: NameCleanerStats = {
+    roleMappingRenamedCount: 0,
+    roleMappingPositionUpdatedCount: 0,
+    roleMappingDroppedCount: 0,
+    assigneeRenamedCount: 0,
+    descriptionReplacedCount: 0,
+  };
 
   const roleMapping = cloned.role_mapping;
   if (isObjectRecord(roleMapping)) {
     const nextRoleMapping: Record<string, unknown> = {};
     for (const [rawName, roleText] of Object.entries(roleMapping)) {
+      if (shouldExcludeRoleMappingKey(rawName, rosterNames, extraRoleKeyExclude)) {
+        stats.roleMappingDroppedCount += 1;
+        continue;
+      }
+
       const canonicalName = resolveCanonicalName(rawName, pinyinToNameMap, genericWords);
       if (canonicalName !== rawName) {
         stats.roleMappingRenamedCount += 1;

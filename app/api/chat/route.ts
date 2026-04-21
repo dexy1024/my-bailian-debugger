@@ -188,7 +188,16 @@ export async function POST(request: Request) {
               employees: employeeRoster,
               genericWords: ["大家", "全体", "null", "unknown"],
             })
-          : { data: parsed, stats: { roleMappingRenamedCount: 0, roleMappingPositionUpdatedCount: 0, assigneeRenamedCount: 0 } };
+          : {
+              data: parsed,
+              stats: {
+                roleMappingRenamedCount: 0,
+                roleMappingPositionUpdatedCount: 0,
+                roleMappingDroppedCount: 0,
+                assigneeRenamedCount: 0,
+                descriptionReplacedCount: 0,
+              },
+            };
 
       console.info(
         JSON.stringify({
@@ -196,6 +205,7 @@ export async function POST(request: Request) {
           employeeCount: employeeRoster.length,
           roleMappingRenamedCount: cleaned.stats.roleMappingRenamedCount,
           roleMappingPositionUpdatedCount: cleaned.stats.roleMappingPositionUpdatedCount,
+          roleMappingDroppedCount: cleaned.stats.roleMappingDroppedCount,
           assigneeRenamedCount: cleaned.stats.assigneeRenamedCount,
         })
       );

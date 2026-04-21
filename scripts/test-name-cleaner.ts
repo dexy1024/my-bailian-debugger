@@ -14,6 +14,8 @@ const rawModelJson = JSON.stringify({
     梦梦: "运营经理",         // 人名错误 + 职位错误
     石家总: "门店负责人",    // 人名错误（史佳）+ 职位错误
     大家: "全员参与",         // 通用词，保持原样
+    美妆团: "美妆营运组",     // 团队名，应从 role_mapping 剔除
+    发言人4: "营运总监",      // STT 占位，应剔除
   },
   todos: [
     { task: "跟进活动预算", assignee: "西梅" },
@@ -58,6 +60,8 @@ if (cleanedResult.success) {
   assert.equal(roleMapping["蒙蒙"], "品牌管家");         // 梦梦→蒙蒙，职位→品牌管家
   assert.equal(roleMapping["史佳"], "门店化妆品负责人");  // 石家总→史佳，职位→门店化妆品负责人
   assert.equal(roleMapping["大家"], "全员参与");         // 通用词保持
+  assert.equal(roleMapping["美妆团"], undefined, "团队名不应出现在 role_mapping");
+  assert.equal(roleMapping["发言人4"], undefined, "发言人占位不应出现在 role_mapping");
 
   // assignee 人名校正
   assert.equal(todos[0].assignee, "喜梅");
@@ -80,6 +84,7 @@ if (cleanedResult.success) {
   console.log("统计:", cleanedResult.stats);
   assert.equal(cleanedResult.stats.roleMappingRenamedCount, 3, "应校正 3 个人名");
   assert.equal(cleanedResult.stats.roleMappingPositionUpdatedCount, 3, "应校正 3 个职位");
+  assert.equal(cleanedResult.stats.roleMappingDroppedCount, 2, "应剔除 2 个非人名 role_mapping 键");
   assert.ok(cleanedResult.stats.descriptionReplacedCount >= 4, "任务文本字段中应至少替换 4 个人名");
 }
 

@@ -14,6 +14,10 @@ type ResultState = {
   loading: boolean;
   error: string | null;
   data: unknown;
+  /** 请求失败时的 HTTP 状态码（成功请求不填） */
+  httpStatus?: number;
+  /** 失败时服务端返回的完整 JSON（便于 golden 与排错） */
+  errorBody?: unknown;
 };
 
 type DiffLine = {
@@ -33,8 +37,19 @@ export default function Page() {
   const [processedText, setProcessedText] = useState("");
   const [rawResult, setRawResult] = useState<ResultState>(EMPTY_RESULT);
   const [processedResult, setProcessedResult] = useState<ResultState>(EMPTY_RESULT);
+  const [goldenSlug, setGoldenSlug] = useState("");
+  const [goldenSaving, setGoldenSaving] = useState(false);
+  const [goldenHint, setGoldenHint] = useState<string | null>(null);
 
-  const callChatApi = async (inputText: string, skipPreprocess: boolean) => {
+  type ChatCallOk = { ok: true; data: unknown; processedText?: string };
+  type ChatCallErr = {
+    ok: false;
+    httpStatus: number;
+    errorMessage: string;
+    errorBody: unknown;
+  };
+
+  const callChatApi = async (inputText: string, skipPreprocess: boolean): Promise<ChatCallOk | ChatCallErr> => {
     const response = await fetch("/api/chat", {
       method: "POST",
       headers: {
@@ -42,11 +57,26 @@ export default function Page() {
       },
       body: JSON.stringify({ text: inputText, skipPreprocess }),
     });
-    const payload = (await response.json()) as ChatApiResponse;
-    if (!response.ok || !payload.success) {
-      throw new Error(payload.error ?? `请求失败（HTTP ${response.status}）`);
+    let payload: ChatApiResponse;
+    try {
+      payload = (await response.json()) as ChatApiResponse;
+    } catch {
+      return {
+        ok: false,
+        httpStatus: response.status,
+        errorMessage: `响应非 JSON（HTTP ${response.status}）`,
+        errorBody: null,
+      };
     }
-    return payload;
+    if (!response.ok || !payload.success) {
+      return {
+        ok: false,
+        httpStatus: response.status,
+        errorMessage: payload.error ?? `请求失败（HTTP ${response.status}）`,
+        errorBody: payload as unknown,
+      };
+    }
+    return { ok: true, data: payload.data ?? null, processedText: payload.processedText };
   };
 
   const handleSend = async () => {
@@ -55,22 +85,23 @@ export default function Page() {
     const localProcessedText = preprocessSTTData(rawInput).trim() || rawInput;
 
     setProcessedText(localProcessedText);
-    setRawResult({ loading: true, error: null, data: null });
+    setRawResult({ loading: true, error: null, data: null, httpStatus: undefined, errorBody: undefined });
     setProcessedResult({
       loading: false,
       error: null,
       data: { tip: "已暂停调用（预处理链路）", mode: "processed_disabled" },
     });
 
-    const [rawResponse] = await Promise.allSettled([callChatApi(rawInput, true)]);
-
-    if (rawResponse.status === "fulfilled") {
-      setRawResult({ loading: false, error: null, data: rawResponse.value.data ?? null });
+    const raw = await callChatApi(rawInput, true);
+    if (raw.ok) {
+      setRawResult({ loading: false, error: null, data: raw.data });
     } else {
       setRawResult({
         loading: false,
-        error: rawResponse.reason instanceof Error ? rawResponse.reason.message : "请求异常",
+        error: raw.errorMessage,
         data: null,
+        httpStatus: raw.httpStatus,
+        errorBody: raw.errorBody,
       });
     }
 
@@ -86,6 +117,57 @@ export default function Page() {
     () => buildLineDiffLCS(rawJsonText, processedJsonText),
     [rawJsonText, processedJsonText]
   );
+
+  const buildExportPayload = () => ({
+    version: 2,
+    exportedAt: new Date().toISOString(),
+    sttRawText: text,
+    preprocessedText: processedText,
+    bailianRawChain: {
+      loading: rawResult.loading,
+      error: rawResult.error,
+      data: rawResult.data,
+      ...(rawResult.httpStatus != null ? { httpStatus: rawResult.httpStatus } : {}),
+      ...(rawResult.errorBody !== undefined ? { errorBody: rawResult.errorBody } : {}),
+    },
+  });
+
+  const handleSaveOneTwoThree = () => {
+    const payload = buildExportPayload();
+    const blob = new Blob([JSON.stringify(payload, null, 2)], {
+      type: "application/json;charset=utf-8",
+    });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `stt-bailian-export-${new Date().toISOString().replace(/[:.]/g, "-")}.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const handleSaveToGolden = async () => {
+    setGoldenHint(null);
+    setGoldenSaving(true);
+    try {
+      const res = await fetch("/api/save-golden", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          ...buildExportPayload(),
+          ...(goldenSlug.trim() ? { slug: goldenSlug.trim() } : {}),
+        }),
+      });
+      const payload = (await res.json()) as { success?: boolean; error?: string; relativePath?: string };
+      if (!res.ok || !payload.success) {
+        throw new Error(payload.error ?? `HTTP ${res.status}`);
+      }
+      setGoldenHint(`已写入仓库: ${payload.relativePath ?? "golden/*.json"}`);
+    } catch (err) {
+      setGoldenHint(err instanceof Error ? err.message : "保存失败");
+    } finally {
+      setGoldenSaving(false);
+    }
+  };
 
   return (
     <main className="min-h-screen bg-slate-950 text-slate-100">
@@ -132,12 +214,58 @@ export default function Page() {
         </section>
 
         <section className="flex min-h-0 min-w-0 flex-col bg-[#0b1220] p-6">
-          <h2 className="mb-4 font-mono text-xl font-semibold tracking-wide text-cyan-300">
-            3. 用 1 的输入调用百炼 API 的 JSON 输出
-          </h2>
+          <div className="mb-4 flex min-w-0 flex-shrink-0 flex-col gap-3">
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <h2 className="min-w-0 font-mono text-xl font-semibold tracking-wide text-cyan-300">
+                3. 用 1 的输入调用百炼 API 的 JSON 输出
+              </h2>
+              <div className="flex flex-shrink-0 flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={handleSaveOneTwoThree}
+                  className="rounded-lg border border-slate-600 bg-slate-800/90 px-3 py-1.5 text-sm font-medium text-slate-200 transition hover:border-cyan-500/60 hover:bg-slate-700/90 hover:text-cyan-100"
+                >
+                  下载 JSON
+                </button>
+                <input
+                  type="text"
+                  value={goldenSlug}
+                  onChange={(e) => setGoldenSlug(e.target.value)}
+                  placeholder="文件名（可选）"
+                  className="w-36 rounded-lg border border-slate-600 bg-slate-950/80 px-2 py-1.5 font-mono text-xs text-slate-200 outline-none placeholder:text-slate-500 focus:border-cyan-500/60"
+                  aria-label="保存到 golden 的文件名（不含扩展名）"
+                />
+                <button
+                  type="button"
+                  onClick={() => void handleSaveToGolden()}
+                  disabled={goldenSaving}
+                  className="rounded-lg border border-amber-700/80 bg-amber-950/50 px-3 py-1.5 text-sm font-medium text-amber-100 transition hover:border-amber-500/70 hover:bg-amber-900/50 disabled:cursor-not-allowed disabled:opacity-60"
+                >
+                  {goldenSaving ? "写入中…" : "保存到 golden/"}
+                </button>
+              </div>
+            </div>
+            {goldenHint ? (
+              <p
+                className={`text-xs ${goldenHint.startsWith("已写入") ? "text-emerald-400" : "text-rose-400"}`}
+              >
+                {goldenHint}
+              </p>
+            ) : null}
+          </div>
           <div className="debug-scroll min-h-0 flex-1 overflow-auto rounded-xl border border-slate-700 bg-[#0a0f1a] p-4">
             {rawResult.error ? (
-              <pre className="m-0 text-sm leading-6 text-rose-300">{rawResult.error}</pre>
+              <div className="space-y-3">
+                <pre className="m-0 text-sm leading-6 text-rose-300">{rawResult.error}</pre>
+                {rawResult.httpStatus != null ? (
+                  <p className="m-0 font-mono text-xs text-slate-500">HTTP {rawResult.httpStatus}</p>
+                ) : null}
+                {rawResult.errorBody !== undefined && rawResult.errorBody !== null ? (
+                  <pre className="m-0 border-t border-slate-700/80 pt-3 text-xs leading-5 text-slate-400">
+                    <code>{JSON.stringify(rawResult.errorBody, null, 2)}</code>
+                  </pre>
+                ) : null}
+              </div>
             ) : (
               <pre className="m-0 text-sm leading-6 text-slate-200">
                 <code>
