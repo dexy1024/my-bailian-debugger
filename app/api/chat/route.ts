@@ -63,8 +63,8 @@ export async function POST(request: Request) {
       );
     }
 
-    const apiKey = process.env.BAILIAN_API_KEY;
-    const appId = process.env.BAILIAN_APP_ID;
+    const apiKey = process.env.BAILIAN_API_KEY?.trim();
+    const appId = process.env.BAILIAN_APP_ID?.trim();
 
     if (!apiKey || !appId) {
       return NextResponse.json(

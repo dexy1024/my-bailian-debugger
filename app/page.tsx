@@ -1,6 +1,9 @@
 "use client";
 
+import Link from "next/link";
 import { useMemo, useState } from "react";
+import { SttReadingPane } from "@/app/components/stt-reading-pane";
+import type { SttChunkAnalysis, SttHighlightSpan } from "@/app/lib/stt-reading-assist";
 import { preprocessSTTData } from "@/app/lib/stt-processor";
 
 type ChatApiResponse = {
@@ -32,9 +35,28 @@ const EMPTY_RESULT: ResultState = {
   data: null,
 };
 
+type ReadingAssistState = {
+  loading: boolean;
+  error: string | null;
+  originalText: string;
+  chunks: SttChunkAnalysis[];
+  highlightSpans: SttHighlightSpan[];
+  model?: string;
+  truncateMessage?: string;
+};
+
+const EMPTY_READING: ReadingAssistState = {
+  loading: false,
+  error: null,
+  originalText: "",
+  chunks: [],
+  highlightSpans: [],
+};
+
 export default function Page() {
   const [text, setText] = useState("");
   const [processedText, setProcessedText] = useState("");
+  const [readingAssist, setReadingAssist] = useState<ReadingAssistState>(EMPTY_READING);
   const [rawResult, setRawResult] = useState<ResultState>(EMPTY_RESULT);
   const [processedResult, setProcessedResult] = useState<ResultState>(EMPTY_RESULT);
   const [goldenSlug, setGoldenSlug] = useState("");
@@ -79,12 +101,56 @@ export default function Page() {
     return { ok: true, data: payload.data ?? null, processedText: payload.processedText };
   };
 
+  const callReadingAssistApi = async (inputText: string) => {
+    const response = await fetch("/api/stt-reading-assist", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ text: inputText }),
+    });
+    type Payload = {
+      success: boolean;
+      error?: string;
+      originalText?: string;
+      chunks?: SttChunkAnalysis[];
+      highlightSpans?: SttHighlightSpan[];
+      model?: string;
+      truncateMessage?: string;
+    };
+    let payload: Payload;
+    try {
+      payload = (await response.json()) as Payload;
+    } catch {
+      return { ok: false as const, errorMessage: `响应非 JSON（HTTP ${response.status}）` };
+    }
+    if (!response.ok || !payload.success) {
+      return {
+        ok: false as const,
+        errorMessage: payload.error ?? `请求失败（HTTP ${response.status}）`,
+      };
+    }
+    return {
+      ok: true as const,
+      originalText: payload.originalText ?? inputText,
+      chunks: payload.chunks ?? [],
+      highlightSpans: payload.highlightSpans ?? [],
+      model: payload.model,
+      truncateMessage: payload.truncateMessage,
+    };
+  };
+
   const handleSend = async () => {
-    if (!text.trim() || rawResult.loading || processedResult.loading) return;
+    if (!text.trim() || rawResult.loading || processedResult.loading || readingAssist.loading) return;
     const rawInput = text.trim();
     const localProcessedText = preprocessSTTData(rawInput).trim() || rawInput;
 
     setProcessedText(localProcessedText);
+    setReadingAssist({
+      loading: true,
+      error: null,
+      originalText: rawInput,
+      chunks: [],
+      highlightSpans: [],
+    });
     setRawResult({ loading: true, error: null, data: null, httpStatus: undefined, errorBody: undefined });
     setProcessedResult({
       loading: false,
@@ -92,7 +158,11 @@ export default function Page() {
       data: { tip: "已暂停调用（预处理链路）", mode: "processed_disabled" },
     });
 
-    const raw = await callChatApi(rawInput, true);
+    const [raw, reading] = await Promise.all([
+      callChatApi(rawInput, true),
+      callReadingAssistApi(rawInput),
+    ]);
+
     if (raw.ok) {
       setRawResult({ loading: false, error: null, data: raw.data });
     } else {
@@ -105,6 +175,25 @@ export default function Page() {
       });
     }
 
+    if (reading.ok) {
+      setReadingAssist({
+        loading: false,
+        error: null,
+        originalText: reading.originalText,
+        chunks: reading.chunks,
+        highlightSpans: reading.highlightSpans,
+        model: reading.model,
+        truncateMessage: reading.truncateMessage,
+      });
+    } else {
+      setReadingAssist({
+        loading: false,
+        error: reading.errorMessage,
+        originalText: rawInput,
+        chunks: [],
+        highlightSpans: [],
+      });
+    }
   };
 
   const rawJsonText = JSON.stringify(rawResult.data ?? { tip: "等待请求结果..." }, null, 2);
@@ -123,6 +212,7 @@ export default function Page() {
     exportedAt: new Date().toISOString(),
     sttRawText: text,
     preprocessedText: processedText,
+    sttReadingAssist: readingAssist,
     bailianRawChain: {
       loading: rawResult.loading,
       error: rawResult.error,
@@ -171,13 +261,32 @@ export default function Page() {
 
   return (
     <main className="min-h-screen bg-slate-950 text-slate-100">
+      <div className="flex gap-4 border-b border-slate-800/80 bg-slate-900/50 px-6 py-2 text-sm">
+        <Link href="/ai-insight-workbench" className="text-violet-400 underline-offset-4 hover:text-violet-300 hover:underline">
+          AI裁判_for_AI执行计划
+        </Link>
+        <Link href="/ai-gap-analysis-referee" className="text-amber-400 underline-offset-4 hover:text-amber-300 hover:underline">
+          AI裁判_for_AI缺口分析
+        </Link>
+        <Link href="/excel-judge" className="text-cyan-400 underline-offset-4 hover:text-cyan-300 hover:underline">
+          Excel AI 裁判
+        </Link>
+        <Link href="/feedback" className="text-rose-300/90 underline-offset-4 hover:text-rose-200 hover:underline">
+          一键吐槽 Demo
+        </Link>
+        <Link href="/performance-compare" className="text-emerald-400 underline-offset-4 hover:text-emerald-300 hover:underline">
+          业绩对比卡片 Demo
+        </Link>
+      </div>
       <div className="grid h-[100svh] min-h-[640px] grid-cols-2 grid-rows-2 gap-px bg-slate-800/70">
         <section className="flex min-h-0 min-w-0 flex-col bg-slate-900/70 p-6">
           <div className="mb-4">
             <h1 className="font-mono text-xl font-semibold tracking-wide text-cyan-300">
               1. STT 文本输入
             </h1>
-            <p className="mt-2 text-sm text-slate-400">输入原始 STT 文本，点击后调用原文链路。</p>
+            <p className="mt-2 text-sm text-slate-400">
+              输入原始 STT 文本；发送后左侧区展示原文解读，下方调用百炼。
+            </p>
           </div>
 
           <textarea
@@ -195,22 +304,35 @@ export default function Page() {
           <button
             type="button"
             onClick={handleSend}
-            disabled={!text.trim() || rawResult.loading || processedResult.loading}
+            disabled={
+              !text.trim() || rawResult.loading || processedResult.loading || readingAssist.loading
+            }
             className="mt-6 h-12 rounded-xl bg-cyan-500 px-5 font-semibold text-slate-950 transition hover:bg-cyan-400 disabled:cursor-not-allowed disabled:bg-cyan-800 disabled:text-cyan-100/70"
           >
-            {rawResult.loading || processedResult.loading ? "请求中..." : "发送到百炼（仅原文链路）"}
+            {rawResult.loading || processedResult.loading || readingAssist.loading
+              ? "请求中..."
+              : "发送（STT 解读 + 百炼）"}
           </button>
         </section>
 
         <section className="flex min-h-0 min-w-0 flex-col bg-[#0b1220] p-6">
-          <h2 className="mb-4 font-mono text-xl font-semibold tracking-wide text-emerald-300">
-            2. 预处理之后的文本
-          </h2>
-          <div className="debug-scroll min-h-0 flex-1 overflow-auto rounded-xl border border-slate-700 bg-[#0a0f1a] p-4">
-            <pre className="m-0 whitespace-pre-wrap break-words text-sm leading-6 text-slate-200">
-              <code>{processedText || "等待输入..."}</code>
-            </pre>
+          <div className="mb-3 flex-shrink-0">
+            <h2 className="font-mono text-xl font-semibold tracking-wide text-emerald-300">
+              2. STT 阅读原文
+            </h2>
+            <p className="mt-1 text-sm text-slate-500">
+              左：一字不差原文（黄底高亮计划/风险原话）· 右：每约 500 汉字一段的 AI 解读
+            </p>
           </div>
+          <SttReadingPane
+            originalText={readingAssist.originalText}
+            chunks={readingAssist.chunks}
+            highlightSpans={readingAssist.highlightSpans}
+            loading={readingAssist.loading}
+            error={readingAssist.error}
+            model={readingAssist.model}
+            truncateMessage={readingAssist.truncateMessage}
+          />
         </section>
 
         <section className="flex min-h-0 min-w-0 flex-col bg-[#0b1220] p-6">

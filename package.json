@@ -3,8 +3,10 @@
   "version": "0.1.0",
   "private": true,
   "scripts": {
-    "dev": "next dev",
+    "dev": "NODE_OPTIONS='--max-old-space-size=8192' next dev",
     "restart:dev": "bash ./scripts/restart-dev.sh",
+    "restart:3000": "bash ./scripts/restart-dev-3000.sh",
+    "start:3000": "bash ./scripts/start-prod-3000.sh",
     "build": "next build",
     "start": "next start",
     "lint": "eslint",
@@ -15,7 +17,8 @@
     "next": "16.2.3",
     "pinyin-pro": "^3.28.1",
     "react": "19.2.4",
-    "react-dom": "19.2.4"
+    "react-dom": "19.2.4",
+    "xlsx": "^0.18.5"
   },
   "devDependencies": {
     "@tailwindcss/postcss": "^4",
