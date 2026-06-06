@@ -10,6 +10,8 @@ import { join } from "path";
 /** 营销武器数据结构 */
 export interface MarketingWeapon {
   序号: number;
+  /** 唯一标识，如 MW001 */
+  code: string;
   武器: string;
   目的: string;
   核心指标: string;
@@ -96,18 +98,43 @@ function parseMarketingWeapons(content: string): MarketingWeapon[] {
   const tableSection = content.slice(headerIndex);
   const { headers: weaponHeaders, rows: weaponRows } = parseMarkdownTable(tableSection);
 
+  const col = (name: string) =>
+    weaponHeaders.findIndex((h) => h.toLowerCase() === name.toLowerCase());
+
+  const i序号 = col("序号");
+  const iCode = col("code");
+  const i武器 = col("武器");
+  const i目的 = col("目的");
+  const i核心指标 = col("核心指标");
+  const i维度 = col("维度");
+  const i定义 = col("定义");
+
+  const pick = (row: string[], i: number) => (i >= 0 ? row[i] ?? "" : "");
+
   const weapons: MarketingWeapon[] = [];
   for (const row of weaponRows) {
-    if (row.length >= 5) {
-      weapons.push({
-        序号: parseInt(row[0], 10) || 0,
-        武器: row[1] || "",
-        目的: row[2] || "",
-        核心指标: row[3] || "",
-        维度: row[4] || "",
-        定义: row[5] || "", // 第6列是定义
-      });
+    const 序号 = parseInt(pick(row, i序号 >= 0 ? i序号 : 0), 10) || 0;
+    const hasCodeCol = iCode >= 0 && i武器 >= 0;
+    const 武器 = hasCodeCol ? pick(row, i武器) : pick(row, 1);
+    const 目的 = hasCodeCol ? pick(row, i目的) : pick(row, 2);
+    const 核心指标 = hasCodeCol ? pick(row, i核心指标) : pick(row, 3);
+    const 维度 = hasCodeCol ? pick(row, i维度) : pick(row, 4);
+    const 定义 = hasCodeCol ? pick(row, i定义) : pick(row, 5);
+    let code = hasCodeCol ? pick(row, iCode).trim() : "";
+    if (!code && 序号 > 0) {
+      code = `MW${String(序号).padStart(3, "0")}`;
     }
+    if (!武器) continue;
+
+    weapons.push({
+      序号,
+      code,
+      武器,
+      目的,
+      核心指标,
+      维度,
+      定义,
+    });
   }
 
   return weapons;
@@ -233,7 +260,7 @@ export function formatKnowledgeBaseForPrompt(kb: KnowledgeBase): {
 
   // 格式化营销武器（精简版，只保留关键信息）
   const weaponsSection = kb.weapons
-    .map((w) => `- ${w.武器}（${w.维度}）：${w.目的}`)
+    .map((w) => `- [${w.code}] ${w.武器}（${w.维度}）：${w.目的}`)
     .join("\n");
 
   // 组合输出
@@ -289,9 +316,9 @@ ${kb.dimensions.map(d => `| ${d.维度标签} | ${d.说明} | ${d.适用场景} 
 
   // 格式化营销武器表格（包含定义列，用于Prompt）
   const weaponsTable = kb.weapons.length > 0
-    ? `| 序号 | 武器 | 目的 | 核心指标 | 维度 | 定义 |
-| :---: | :--- | :--- | :--- | :--- | :--- |
-${kb.weapons.map(w => `| ${w.序号} | ${w.武器} | ${w.目的} | ${w.核心指标} | ${w.维度} | ${w.定义 || ""} |`).join("\n")}`
+    ? `| 序号 | code | 武器 | 目的 | 核心指标 | 维度 | 定义 |
+| :---: | :--- | :--- | :--- | :--- | :--- | :--- |
+${kb.weapons.map((w) => `| ${w.序号} | ${w.code} | ${w.武器} | ${w.目的} | ${w.核心指标} | ${w.维度} | ${w.定义 || ""} |`).join("\n")}`
     : "（暂无营销武器数据）";
 
   return { dimensionsTable, weaponsTable };

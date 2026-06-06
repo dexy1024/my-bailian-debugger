@@ -1,5 +1,11 @@
 /** 专柜编码类列：按优先级匹配实际表头 */
-const COUNTER_CODE_HEADER_CANDIDATES = ["专柜编码", "专柜号", "专柜代码", "柜台编码"] as const;
+const COUNTER_CODE_HEADER_CANDIDATES = [
+  "gzcode",
+  "专柜编码",
+  "专柜号",
+  "专柜代码",
+  "柜台编码",
+] as const;
 
 /** 专柜名称类列 */
 const COUNTER_NAME_HEADER_CANDIDATES = ["专柜名称", "柜台名称", "专柜名"] as const;
@@ -41,6 +47,13 @@ export type CounterFieldsLogSlice = {
   counterCode?: string;
   counterName?: string;
 };
+
+/** 从行数据读取专柜编码（按表头匹配 gzcode / 专柜编码 / 专柜号 等列） */
+export function getRowCounterCode(row: Record<string, string>, headers: readonly string[]): string {
+  const { counterCodeColumn } = resolveCounterColumnsFromHeaders(headers);
+  if (counterCodeColumn) return String(row[counterCodeColumn] ?? "").trim();
+  return String(row.gzcode ?? row.GZCODE ?? "").trim();
+}
 
 export function snapshotCounterFieldsForRow(
   row: Record<string, string>,

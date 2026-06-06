@@ -41,3 +41,10 @@ yarn-error.log*
 # Excel 裁判服务端日志（单行/批量）；logs 目录通过 .gitkeep 保留
 /logs/*.log
 !/logs/.gitkeep
+
+# 本地数据文件（xlsx/csv 等不提交）
+outer_folder/
+*.xlsx
+*.xls
+/gzcodegroup.csv
+/public/gzcodegroup.csv

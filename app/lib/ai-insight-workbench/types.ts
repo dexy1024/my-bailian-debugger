@@ -1,10 +1,15 @@
 /** 打分状态 */
 export type ScoreStatus = "pending" | "processing" | "success" | "error";
 
+/** 人工复核：是否认同 AI 裁判结果 */
+export type ManualVerdict = "" | "agree" | "disagree";
+
 export const EXTRA_FIELD_KEYS = [
   "aiInput",
   "scoreStatus",
   "finalScore",
+  "manualVerdict",
+  "manualReason",
   "processDetails",
 ] as const;
 
@@ -16,6 +21,10 @@ export type WorkbenchRow = {
   aiInput: string;
   scoreStatus: ScoreStatus;
   finalScore: string;
+  /** 人工复核：是否认同 AI 裁判（agree / disagree） */
+  manualVerdict: ManualVerdict;
+  /** 人工复核原因说明（认同或不认同时均可填写） */
+  manualReason: string;
   processDetails: string;
   [column: string]: string | number;
 };
@@ -35,7 +44,10 @@ export type PipelineConfig = {
 };
 
 export type RowPatch = Partial<
-  Pick<WorkbenchRow, "aiInput" | "scoreStatus" | "finalScore" | "processDetails">
+  Pick<
+    WorkbenchRow,
+    "aiInput" | "scoreStatus" | "finalScore" | "manualVerdict" | "manualReason" | "processDetails"
+  >
 >;
 
 export type RowUpdateCallback = (rowId: number, patch: RowPatch) => void;

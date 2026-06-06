@@ -1,4 +1,8 @@
-import { buildAiInputFromRow } from "./build-ai-input";
+import {
+  buildAiInputFromRow,
+  EMPTY_HUMAN_PLAN_PROCESS_DETAILS,
+  isHumanPlanEmpty,
+} from "./build-ai-input";
 import { promiseAllWithConcurrency } from "./concurrency";
 import { extractFinalScore } from "./score-parser";
 import type { PipelineConfig, RowUpdateCallback, WorkbenchRow } from "./types";
@@ -49,6 +53,7 @@ function isRetryableScoreError(e: unknown): boolean {
     /Failed to fetch|fetch failed|network|ECONNRESET|socket hang up|Load failed/i.test(
       message
     ) ||
+    /LLM 请求超时/.test(message) ||
     /模型输出未包含最终得分|可能被截断/.test(message) ||
     /^HTTP 5/.test(message)
   );
@@ -95,6 +100,15 @@ export async function processSingleRow(
 
     const aiInput = buildAiInputFromRow(row);
     onUpdate(row._rowId, { aiInput, scoreStatus: "processing" });
+
+    if (isHumanPlanEmpty(row)) {
+      onUpdate(row._rowId, {
+        processDetails: EMPTY_HUMAN_PLAN_PROCESS_DETAILS,
+        finalScore: "",
+        scoreStatus: "success",
+      });
+      return;
+    }
 
     const processDetails = await withRetry(
       async () => {

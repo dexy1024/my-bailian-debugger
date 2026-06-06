@@ -8,6 +8,7 @@ export function extractFinalScore(text: string): string {
     .replace(/[：]/g, ":");
 
   const searchBlocks = [
+    normalized.split("第五步").pop() ?? normalized.split("🏆").pop() ?? normalized,
     normalized.split("第四步").pop() ?? normalized,
     normalized,
   ];

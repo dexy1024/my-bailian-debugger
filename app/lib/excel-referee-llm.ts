@@ -1,3 +1,4 @@
+import { getExcelRefereeTemperature } from "@/app/lib/llm-env";
 import {
   mergeManualColumns,
   snapshotCounterFieldsForRow,
@@ -307,6 +308,7 @@ export async function refereeSingleRow(params: {
 
   // 动态获取包含知识库的 System Prompt
   const systemPrompt = getRefereeSystemPrompt();
+  const temperature = params.temperature ?? getExcelRefereeTemperature();
 
   await writeExcelRefereeJsonLine({
     event: "llm_submit_messages",
@@ -314,7 +316,7 @@ export async function refereeSingleRow(params: {
     dataRowNumber: params.rowIndex + 1,
     ...counterFieldsForJsonLog(counterSnap),
     model: params.model,
-    temperature: params.temperature ?? 0.38,
+    temperature,
     maxTokens: params.maxTokens ?? DEFAULT_REFEREE_MAX_TOKENS,
     endpoint: `${params.baseUrl.replace(/\/$/, "")}/chat/completions`,
     mapping: params.mapping,
@@ -332,7 +334,7 @@ export async function refereeSingleRow(params: {
       `数据行序号(从 1 计): ${params.rowIndex + 1}`,
       ...counterMetaLines(counterSnap),
       `model: ${params.model}`,
-      `temperature: ${String(params.temperature ?? 0.38)}`,
+      `temperature: ${String(temperature)}`,
       `max_tokens: ${String(params.maxTokens ?? DEFAULT_REFEREE_MAX_TOKENS)}`,
       `POST: ${params.baseUrl.replace(/\/$/, "")}/chat/completions`,
     ],
@@ -354,7 +356,7 @@ export async function refereeSingleRow(params: {
     apiKey: params.apiKey,
     baseUrl: params.baseUrl,
     model: params.model,
-    temperature: params.temperature ?? 0.38,
+    temperature,
     maxTokens: params.maxTokens ?? DEFAULT_REFEREE_MAX_TOKENS,
     system: systemPrompt,
     user: userMsg,

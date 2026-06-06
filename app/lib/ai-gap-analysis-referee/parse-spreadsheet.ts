@@ -1,6 +1,7 @@
 import * as XLSX from "xlsx";
 import { buildGapAiInputFromRow } from "./build-ai-input";
-import type { ParsedSheet, WorkbenchRow } from "./types";
+import type { ManualVerdict, ParsedSheet, WorkbenchRow } from "./types";
+import { PLAN_WEAPON_MAPPING_COLUMN } from "./types";
 
 function normalizeHeaderRow(headerRow: unknown[]): string[] {
   const base = headerRow.map((cell, idx) => {
@@ -28,14 +29,31 @@ function matrixToRows(headers: string[], matrix: unknown[][]): Record<string, st
   });
 }
 
+function parseManualVerdict(raw: string): ManualVerdict {
+  const v = raw.trim().toLowerCase();
+  if (v === "agree" || v === "认同" || v === "✓" || v === "yes" || v === "y") return "agree";
+  if (v === "disagree" || v === "不认同" || v === "✗" || v === "x" || v === "no" || v === "n") {
+    return "disagree";
+  }
+  return "";
+}
+
 function appendWorkbenchFields(rawRows: Record<string, string>[]): WorkbenchRow[] {
   return rawRows.map((row, i) => ({
     ...row,
     _rowId: i,
     aiInput: buildGapAiInputFromRow(row),
+    humanGapAnalysis: "",
+    humanGapExtractSource: "pending" as const,
     scoreStatus: "pending" as const,
     finalScore: "",
+    gapDiagnosis: "",
+    manualVerdict: parseManualVerdict(String(row.manualVerdict ?? "")),
+    manualReason: String(row.manualReason ?? "").trim(),
     processDetails: "",
+    planWeaponMappingsJson: "[]",
+    planWeaponExtractStatus: "pending" as const,
+    planWeaponExtractError: "",
   }));
 }
 
@@ -99,5 +117,28 @@ export function parseSpreadsheetFile(file: File): Promise<ParsedSheet> {
 }
 
 export function getTableColumns(headers: string[]): string[] {
-  return [...headers, "aiInput", "scoreStatus", "finalScore", "processDetails"];
+  return [
+    ...headers,
+    "aiInput",
+    PLAN_WEAPON_MAPPING_COLUMN,
+    "scoreStatus",
+    "finalScore",
+    "gapDiagnosis",
+    "processDetails",
+  ];
+}
+
+/** 导出列：在 finalScore 后追加人工复核字段 */
+export function getExportColumns(headers: string[]): string[] {
+  return [
+    ...headers,
+    "aiInput",
+    PLAN_WEAPON_MAPPING_COLUMN,
+    "scoreStatus",
+    "finalScore",
+    "gapDiagnosis",
+    "manualVerdict",
+    "manualReason",
+    "processDetails",
+  ];
 }

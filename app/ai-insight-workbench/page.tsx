@@ -3,10 +3,18 @@
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AiInputHighlighted } from "@/app/components/AiInputHighlighted";
+import { ProcessDetailsHighlighted } from "@/app/components/ProcessDetailsHighlighted";
 import { exportToCsv, exportToXlsx } from "@/app/lib/ai-insight-workbench/export-spreadsheet";
 import { getTableColumns, parseSpreadsheetFile } from "@/app/lib/ai-insight-workbench/parse-spreadsheet";
 import { runBatchPipeline } from "@/app/lib/ai-insight-workbench/pipeline";
-import type { ParsedSheet, RowPatch, ScoreStatus, WorkbenchRow } from "@/app/lib/ai-insight-workbench/types";
+import { getRowCounterCode } from "@/app/lib/excel-referee";
+import type {
+  ManualVerdict,
+  ParsedSheet,
+  RowPatch,
+  ScoreStatus,
+  WorkbenchRow,
+} from "@/app/lib/ai-insight-workbench/types";
 
 const LS_CACHE_KEY = "ai-insight-workbench-cache";
 const CACHE_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
@@ -32,16 +40,32 @@ const SCORE_STATUS_FILTER_OPTIONS: Array<{ value: ScoreStatus | "all"; label: st
   { value: "error", label: "失败" },
 ];
 
+function normalizeManualVerdict(raw: unknown): ManualVerdict {
+  const v = String(raw ?? "").trim().toLowerCase();
+  if (v === "agree" || v === "认同" || v === "✓" || v === "yes") return "agree";
+  if (v === "disagree" || v === "不认同" || v === "✗" || v === "x" || v === "no") return "disagree";
+  return "";
+}
+
+function ensureManualReviewFields(row: WorkbenchRow): WorkbenchRow {
+  return {
+    ...row,
+    manualVerdict: normalizeManualVerdict(row.manualVerdict),
+    manualReason: String(row.manualReason ?? "").trim(),
+  };
+}
+
 function normalizeRestoredRows(rows: WorkbenchRow[]): {
   rows: WorkbenchRow[];
   interrupted: number;
 } {
   let interrupted = 0;
   const normalized = rows.map((r) => {
-    if (r.scoreStatus !== "processing") return r;
+    const base = ensureManualReviewFields(r);
+    if (base.scoreStatus !== "processing") return base;
     interrupted += 1;
     return {
-      ...r,
+      ...base,
       scoreStatus: "error" as const,
       finalScore: "",
       processDetails:
@@ -216,11 +240,23 @@ function parseGzcodeFilter(text: string): string[] {
     .filter(Boolean);
 }
 
-function rowMatchesGzcodeFilter(row: WorkbenchRow, codes: string[]): boolean {
+function normalizeGzcodeForMatch(value: string): string {
+  return value
+    .trim()
+    .replace(/[\uFF0D\u2010-\u2015\u2212]/g, "-")
+    .replace(/\u00A0/g, " ")
+    .toLowerCase();
+}
+
+function rowMatchesGzcodeFilter(
+  row: WorkbenchRow,
+  codes: string[],
+  headers: readonly string[]
+): boolean {
   if (codes.length === 0) return true;
-  const rowGzcode = String(row.gzcode ?? "").trim().toLowerCase();
+  const rowGzcode = normalizeGzcodeForMatch(getRowCounterCode(row, headers));
   if (!rowGzcode) return false;
-  return codes.some((c) => rowGzcode === c.toLowerCase());
+  return codes.some((c) => rowGzcode === normalizeGzcodeForMatch(c));
 }
 
 export default function AiInsightWorkbenchPage() {
@@ -331,7 +367,7 @@ export default function AiInsightWorkbenchPage() {
     return parsed.rows.filter((r) => {
       if (!allowed.has(r._rowId) || r.scoreStatus === "processing") return false;
       if (scoreStatusFilter !== "all" && r.scoreStatus !== scoreStatusFilter) return false;
-      if (!rowMatchesGzcodeFilter(r, gzcodeCodes)) return false;
+      if (!rowMatchesGzcodeFilter(r, gzcodeCodes, parsed.headers)) return false;
       return true;
     });
   }, [parsed, serialRange, scoreStatusFilter, gzcodeCodes]);
@@ -381,7 +417,7 @@ export default function AiInsightWorkbenchPage() {
       rows = rows.filter((r) => r.scoreStatus === scoreStatusFilter);
     }
     if (hasGzcodeFilter) {
-      rows = rows.filter((r) => rowMatchesGzcodeFilter(r, gzcodeCodes));
+      rows = rows.filter((r) => rowMatchesGzcodeFilter(r, gzcodeCodes, parsed.headers));
     }
     return rows;
   }, [
@@ -875,7 +911,12 @@ export default function AiInsightWorkbenchPage() {
                   </thead>
                   <tbody>
                     {previewRows.map((row) => (
-                      <WorkbenchTableRow key={row._rowId} row={row} columns={tableColumns} />
+                      <WorkbenchTableRow
+                        key={row._rowId}
+                        row={row}
+                        columns={tableColumns}
+                        onUpdateRow={updateRow}
+                      />
                     ))}
                   </tbody>
                 </table>
@@ -902,9 +943,11 @@ export default function AiInsightWorkbenchPage() {
 function WorkbenchTableRow({
   row,
   columns,
+  onUpdateRow,
 }: {
   row: WorkbenchRow;
   columns: string[];
+  onUpdateRow: (rowId: number, patch: RowPatch) => void;
 }) {
   return (
     <tr className="odd:bg-[#0d121c]/80 even:bg-[#0a0f1a]">
@@ -925,11 +968,107 @@ function WorkbenchTableRow({
               scoreStatus={row.scoreStatus}
               storeCategory={String(row["品类"] ?? row.category ?? "").trim() || undefined}
             />
+          ) : col === "processDetails" ? (
+            <ProcessDetailsCell
+              processDetails={row.processDetails}
+              manualVerdict={normalizeManualVerdict(row.manualVerdict)}
+              manualReason={String(row.manualReason ?? "")}
+              onManualVerdictChange={(verdict) => {
+                const prev = normalizeManualVerdict(row.manualVerdict);
+                onUpdateRow(row._rowId, {
+                  manualVerdict: verdict,
+                  manualReason:
+                    verdict !== prev ? "" : String(row.manualReason ?? ""),
+                });
+              }}
+              onManualReasonChange={(reason) =>
+                onUpdateRow(row._rowId, { manualReason: reason })
+              }
+            />
           ) : (
             String(row[col] ?? "") || <span className="text-slate-600">—</span>
           )}
         </td>
       ))}
     </tr>
+  );
+}
+
+function ProcessDetailsCell({
+  processDetails,
+  manualVerdict,
+  manualReason,
+  onManualVerdictChange,
+  onManualReasonChange,
+}: {
+  processDetails: string;
+  manualVerdict: ManualVerdict;
+  manualReason: string;
+  onManualVerdictChange: (verdict: ManualVerdict) => void;
+  onManualReasonChange: (reason: string) => void;
+}) {
+  return (
+    <div className="space-y-3">
+      {processDetails ? (
+        <ProcessDetailsHighlighted processDetails={processDetails} />
+      ) : (
+        <span className="text-slate-600">—</span>
+      )}
+      <div className="rounded-lg border border-rose-500/45 bg-rose-950/25 p-2.5">
+        <p className="mb-2 text-xs font-medium text-rose-200">是否认同 AI 裁判</p>
+        <div className="flex flex-wrap gap-2">
+          <button
+            type="button"
+            onClick={() => onManualVerdictChange("agree")}
+            className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-sm font-medium transition-colors ${
+              manualVerdict === "agree"
+                ? "border-emerald-500/70 bg-emerald-500/20 text-emerald-200"
+                : "border-slate-600 bg-slate-900 text-slate-400 hover:border-emerald-500/40 hover:text-emerald-300"
+            }`}
+          >
+            <span aria-hidden>✓</span>
+            认同
+          </button>
+          <button
+            type="button"
+            onClick={() => onManualVerdictChange("disagree")}
+            className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-sm font-medium transition-colors ${
+              manualVerdict === "disagree"
+                ? "border-rose-500/70 bg-rose-500/20 text-rose-200"
+                : "border-slate-600 bg-slate-900 text-slate-400 hover:border-rose-500/40 hover:text-rose-300"
+            }`}
+          >
+            <span aria-hidden>✗</span>
+            不认同
+          </button>
+        </div>
+        {manualVerdict === "agree" ? (
+          <label className="mt-3 flex flex-col gap-1.5">
+            <span className="text-xs text-emerald-200/90">认同原因（可选）</span>
+            <textarea
+              value={manualReason}
+              onChange={(e) => onManualReasonChange(e.target.value)}
+              placeholder="补充说明为何认同 AI 裁判…"
+              rows={3}
+              className="w-full resize-y rounded border border-emerald-600/50 bg-slate-900 px-2 py-1.5 text-sm text-slate-100 placeholder:text-slate-600 focus:border-emerald-400 focus:outline-none"
+            />
+          </label>
+        ) : manualVerdict === "disagree" ? (
+          <label className="mt-3 flex flex-col gap-1.5">
+            <span className="text-xs text-rose-200/90">不认同原因</span>
+            <textarea
+              value={manualReason}
+              onChange={(e) => onManualReasonChange(e.target.value)}
+              placeholder="说明 AI 裁判哪里不对…"
+              rows={3}
+              className="w-full resize-y rounded border border-rose-600/50 bg-slate-900 px-2 py-1.5 text-sm text-slate-100 placeholder:text-slate-600 focus:border-rose-400 focus:outline-none"
+            />
+          </label>
+        ) : null}
+        <p className="mt-2 text-[10px] text-slate-500">
+          保存于本地缓存，导出至 manualVerdict / manualReason 列
+        </p>
+      </div>
+    </div>
   );
 }

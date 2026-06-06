@@ -1,9 +1,16 @@
 import { NextResponse } from "next/server";
 import {
-  REFEREE_SYSTEM_PROMPT,
+  EMPTY_HUMAN_PLAN_PROCESS_DETAILS,
+  isHumanPlanEmpty,
+} from "@/app/lib/ai-insight-workbench/build-ai-input";
+import {
+  getInsightWorkbenchRefereeSystemPrompt,
   buildRefereeUserPrompt,
 } from "@/app/lib/ai-insight-workbench/referee-prompt";
-import { getOpenAiCompatibleLlmConfig } from "@/app/lib/llm-env";
+import {
+  getInsightWorkbenchTemperature,
+  getOpenAiCompatibleLlmConfig,
+} from "@/app/lib/llm-env";
 import { openAiCompatibleChatCompletion } from "@/app/lib/openai-chat";
 
 /** 优先 INSIGHT_WORKBENCH_MAX_TOKENS，否则读 .env.local 的 AIHUBMIX_MAX_TOKENS */
@@ -30,6 +37,14 @@ export async function POST(req: Request) {
       return NextResponse.json({ ok: false, error: "缺少 row" }, { status: 400 });
     }
 
+    if (isHumanPlanEmpty(row)) {
+      return NextResponse.json({
+        ok: true,
+        text: EMPTY_HUMAN_PLAN_PROCESS_DETAILS,
+        model: "skip-empty-human-plan",
+      });
+    }
+
     if (body.stubOnly) {
       return NextResponse.json({
         ok: true,
@@ -41,15 +56,12 @@ export async function POST(req: Request) {
     const llm = getOpenAiCompatibleLlmConfig();
     if (!llm) {
       return NextResponse.json(
-        { ok: false, error: "未配置 AIHUBMIX_API_KEY 或 BAILIAN_API_KEY / DASHSCOPE_API_KEY" },
+        { ok: false, error: "未配置 BAILIAN_API_KEY 或 DASHSCOPE_API_KEY（百炼 OpenAI 兼容接口）" },
         { status: 503 }
       );
     }
 
-    const model =
-      process.env.INSIGHT_WORKBENCH_MODEL?.trim() ||
-      process.env.AIHUBMIX_MODEL?.trim() ||
-      llm.model;
+    const model = process.env.INSIGHT_WORKBENCH_MODEL?.trim() || llm.model;
 
     const maxTokens = getInsightWorkbenchMaxTokens();
 
@@ -57,9 +69,9 @@ export async function POST(req: Request) {
       apiKey: llm.apiKey,
       baseUrl: llm.baseUrl,
       model,
-      temperature: 0.3,
+      temperature: getInsightWorkbenchTemperature(),
       maxTokens,
-      system: REFEREE_SYSTEM_PROMPT,
+      system: getInsightWorkbenchRefereeSystemPrompt(),
       user: buildRefereeUserPrompt(row, aiInput),
     });
 

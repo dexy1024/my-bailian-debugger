@@ -103,8 +103,14 @@ export function GapAnalysisInputHighlighted({
     sections.length > 0 ? (
       <div className="space-y-5">
         {sections.map((section, index) => {
-          const bodyText = aiInput.slice(section.bodyStart, section.bodyEnd).trimStart();
-          const sectionSpans = sliceSpansForSection(spans, section.bodyStart, section.bodyEnd);
+          const rawBody = aiInput.slice(section.bodyStart, section.bodyEnd);
+          const leadingTrim = rawBody.length - rawBody.trimStart().length;
+          const bodyText = rawBody.trimStart();
+          const sectionSpans = sliceSpansForSection(
+            spans,
+            section.bodyStart + leadingTrim,
+            section.bodyEnd
+          );
 
           return (
             <div key={section.key}>
@@ -135,7 +141,7 @@ export function GapAnalysisInputHighlighted({
               {GAP_HIGHLIGHT_LABEL[cat]}
             </span>
           ))}
-          <span className="self-center text-slate-600">悬停高亮查看命中/未命中原因</span>
+          <span className="self-center text-slate-600">悬停高亮查看未命中原因</span>
         </div>
       ) : null}
       {body}

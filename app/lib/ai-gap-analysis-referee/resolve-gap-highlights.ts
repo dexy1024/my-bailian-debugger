@@ -30,8 +30,16 @@ export const GAP_HIGHLIGHT_CLASS: Record<GapHighlightCategory, string> = {
 export const GAP_HIGHLIGHT_LABEL: Record<GapHighlightCategory, string> = {
   gap_tag: "意图标签",
   semantic_hit: "语义命中",
-  semantic_miss: "语义未命中",
+  semantic_miss: "语义不命中",
   redundancy: "冗余标签",
+};
+
+/** 重叠区间合并时，优先级高的类别覆盖（未命中 > 冗余 > 命中 > 意图标签） */
+const GAP_HIGHLIGHT_PRIORITY: Record<GapHighlightCategory, number> = {
+  gap_tag: 1,
+  semantic_hit: 2,
+  redundancy: 3,
+  semantic_miss: 4,
 };
 
 const SECTION_MARKERS: Array<{ key: GapInputSection["key"]; title: string; pattern: RegExp }> = [
@@ -93,7 +101,11 @@ function findSpan(
 
 function mergeSpans(spans: GapHighlightSpan[]): GapHighlightSpan[] {
   if (spans.length === 0) return [];
-  const sorted = [...spans].sort((a, b) => a.start - b.start);
+  const sorted = [...spans].sort(
+    (a, b) =>
+      a.start - b.start ||
+      GAP_HIGHLIGHT_PRIORITY[b.category] - GAP_HIGHLIGHT_PRIORITY[a.category]
+  );
   const merged: GapHighlightSpan[] = [];
   for (const span of sorted) {
     const last = merged[merged.length - 1];
@@ -102,6 +114,9 @@ function mergeSpans(spans: GapHighlightSpan[]): GapHighlightSpan[] {
       continue;
     }
     last.end = Math.max(last.end, span.end);
+    if (GAP_HIGHLIGHT_PRIORITY[span.category] > GAP_HIGHLIGHT_PRIORITY[last.category]) {
+      last.category = span.category;
+    }
     if (span.reason.length > last.reason.length) last.reason = span.reason;
   }
   return merged;
@@ -115,24 +130,41 @@ function extractStep3Block(processDetails: string): string {
   return idx >= 0 ? head.slice(idx) : "";
 }
 
+/** 第三步匹配区：有「第三步」标题则用该段，否则回退全文（兼容模型省略标题） */
+function getStep3ScanText(processDetails: string): string {
+  const block = extractStep3Block(processDetails);
+  return block.trim() ? block : processDetails;
+}
+
+function extractAiTagFromLine(line: string, aiTags: Set<string>): string | null {
+  const labeled = line.match(/AI标签[`'"]?\s*(\[[^\]]+_[^\]]+\])/i);
+  if (labeled?.[1] && aiTags.has(labeled[1])) return labeled[1];
+  for (const tag of extractBracketTags(line)) {
+    if (aiTags.has(tag)) return tag;
+  }
+  return null;
+}
+
 function isSemanticHitLine(line: string): boolean {
-  const trimmed = line.trim();
+  const trimmed = line.replace(/\*\*/g, "").trim();
   if (!trimmed || !/\[[^\]_]+_[^\]]+\]/.test(trimmed)) return false;
-  if (/未命中|未匹配|Missed/i.test(trimmed)) return false;
-  return /同义匹配|因果映射|映射类型|(?:\(命中\)|（命中）)/.test(trimmed);
+  if (/不命中|未命中|未匹配|Missed/i.test(trimmed)) return false;
+  if (/匹配类型\s*[:：]\s*(?:不命中|未命中)/.test(trimmed)) return false;
+  return /同义匹配|因果映射|匹配类型|映射类型|(?:\(命中\)|（命中）)/.test(trimmed);
 }
 
 function isSemanticMissLine(line: string): boolean {
-  const trimmed = line.trim();
+  const trimmed = line.replace(/\*\*/g, "").trim();
   if (!trimmed || !/\[[^\]_]+_[^\]]+\]/.test(trimmed)) return false;
-  if (/(?:\(命中\)|（命中）)/.test(trimmed) && !/未命中/.test(trimmed)) return false;
-  if (/同义匹配|因果映射/.test(trimmed) && !/未命中/.test(trimmed)) return false;
-  return /未命中|未匹配|Missed/i.test(trimmed);
+  if (/匹配类型\s*[:：]\s*(?:不命中|未命中)/.test(trimmed)) return true;
+  if (/(?:\(命中\)|（命中）)/.test(trimmed) && !/不命中|未命中/.test(trimmed)) return false;
+  if (/同义匹配|因果映射/.test(trimmed) && !/不命中|未命中/.test(trimmed)) return false;
+  return /不命中|未命中|未匹配|Missed/i.test(trimmed);
 }
 
-function parseStep3MatchedAiTags(step3Block: string): Set<string> {
+function parseStep3MatchedAiTags(scanText: string): Set<string> {
   const matched = new Set<string>();
-  for (const line of step3Block.split("\n")) {
+  for (const line of scanText.split("\n")) {
     const trimmed = line.trim();
     if (!trimmed || !isSemanticHitLine(trimmed)) continue;
     const tag = extractFirstTag(trimmed);
@@ -141,18 +173,53 @@ function parseStep3MatchedAiTags(step3Block: string): Set<string> {
   return matched;
 }
 
-function parseStep3MissedAiTags(processDetails: string): Array<{ tag: string; reason: string }> {
-  const step3 = extractStep3Block(processDetails);
-  if (!step3.trim()) return [];
+/** 第一步：[AI_标签] 列表 */
+function parseStep1AiTags(processDetails: string): string[] {
+  const text = processDetails.replace(/\*\*/g, "");
+  const parts = text.split(/第二步|📦/);
+  const head = parts[0] ?? text;
+  const idx = head.search(/第一步|🎯/);
+  const step1 = idx >= 0 ? head.slice(idx) : "";
 
-  const matched = parseStep3MatchedAiTags(step3);
+  const tags = new Set<string>();
+  let captureAi = false;
+  for (const line of step1.split("\n")) {
+    const trimmed = line.trim();
+    if (!trimmed) continue;
+    if (/\[人工(?:缺口|行动)标签\]|人工(?:缺口|行动)标签/.test(trimmed)) {
+      captureAi = false;
+      continue;
+    }
+    if (/\[AI_标签\]|AI_标签/.test(trimmed)) {
+      captureAi = true;
+      for (const tag of extractBracketTags(trimmed)) tags.add(tag);
+      continue;
+    }
+    if (captureAi) {
+      for (const tag of extractBracketTags(trimmed)) tags.add(tag);
+    }
+  }
+  return [...tags];
+}
+
+function parseStep3MissedAiTags(processDetails: string): Array<{ tag: string; reason: string }> {
+  const aiTags = new Set(parseStep1AiTags(processDetails));
+  const scanText = getStep3ScanText(processDetails);
+  if (!scanText.trim()) return [];
+
+  const matched = parseStep3MatchedAiTags(scanText);
   const missed: Array<{ tag: string; reason: string }> = [];
   const seen = new Set<string>();
 
-  for (const line of step3.split("\n")) {
+  for (const line of scanText.split("\n")) {
     const trimmed = line.trim();
     if (!isSemanticMissLine(trimmed)) continue;
-    const tag = extractFirstTag(trimmed);
+    const tag =
+      extractAiTagFromLine(trimmed, aiTags) ??
+      (() => {
+        const first = extractFirstTag(trimmed);
+        return first && aiTags.has(first) ? first : null;
+      })();
     if (!tag || matched.has(tag) || seen.has(tag)) continue;
     seen.add(tag);
     missed.push({
@@ -188,10 +255,35 @@ function entityHeaderAliases(entity: string): string[] {
     if (p.includes("客流")) {
       aliases.add("客流");
       aliases.add("渠道");
+      aliases.add("门店");
+    }
+    if (p.includes("喵街") || p.includes("流量")) {
+      aliases.add("喵街");
+      aliases.add("渠道");
+      aliases.add("线上");
+    }
+    if (p.includes("畅销")) {
+      aliases.add("畅销");
+      aliases.add("畅销款");
+      aliases.add("货");
+    }
+    if (p.includes("低价") || p.includes("高折")) {
+      aliases.add("高折");
+      aliases.add("低价");
+      aliases.add("货");
+    }
+    if (p.includes("折扣")) {
+      aliases.add("折扣");
+      aliases.add("货");
     }
     if (p.includes("导购")) {
       aliases.add("导购");
       aliases.add("人");
+    }
+    if (p.includes("分佣")) {
+      aliases.add("分佣");
+      aliases.add("渠道");
+      aliases.add("喵街");
     }
     if (p.includes("毛利")) aliases.add("毛利");
     if (p.includes("活动") || p.includes("营销")) aliases.add("活动");
@@ -223,15 +315,53 @@ function stateMatchKeywords(state: string): string[] {
     kws.add("不稳");
     kws.add("起伏");
   }
-  if (state.includes("断码") || state.includes("缺货")) {
+  if (state.includes("断码") || state.includes("缺货") || state.includes("断货")) {
     kws.add("断码");
     kws.add("缺货");
+    kws.add("断货");
     kws.add("库存");
+  }
+  if (state.includes("缺失")) {
+    kws.add("缺失");
+    kws.add("缺");
+    kws.add("高折");
+    kws.add("低价");
+  }
+  if (state.includes("转负") || state.includes("归零")) {
+    kws.add("转负");
+    kws.add("由正转负");
+    kws.add("归零");
+    kws.add("负");
+  }
+  if (state.includes("上移")) {
+    kws.add("上移");
+    kws.add("结构");
   }
   return [...kws];
 }
 
 type GapSectionSlice = { title: string; start: number; end: number; body: string };
+
+const GAP_OVERVIEW_MARKER = /\*\*缺口概览\*\*[：:]/;
+
+/** 优先在 **缺口概览** 行内定位；无概览标记时回退整段正文 */
+function getSectionSearchBody(section: GapSectionSlice): { body: string; bodyOffset: number } {
+  const overviewMatch = GAP_OVERVIEW_MARKER.exec(section.body);
+  if (!overviewMatch || overviewMatch.index == null) {
+    return { body: section.body, bodyOffset: 0 };
+  }
+
+  const overviewStart = overviewMatch.index;
+  const contentStart = overviewStart + overviewMatch[0].length;
+  const afterContent = section.body.slice(contentStart);
+  const analysisMatch = /\*\*缺口分析\*\*/.exec(afterContent);
+  const overviewEnd = analysisMatch ? contentStart + analysisMatch.index : section.body.length;
+
+  return {
+    body: section.body.slice(overviewStart, overviewEnd),
+    bodyOffset: overviewStart,
+  };
+}
 
 function listGapSections(gapText: string): GapSectionSlice[] {
   const headerRe = /^##\s+([^\n]+)/gm;
@@ -250,16 +380,17 @@ function listGapSections(gapText: string): GapSectionSlice[] {
 }
 
 function scoreGapSection(section: GapSectionSlice, entity: string, state: string): number {
+  const { body } = getSectionSearchBody(section);
   let entityScore = 0;
   for (const alias of entityHeaderAliases(entity)) {
     if (section.title.includes(alias)) entityScore += 5;
-    else if (section.body.includes(alias)) entityScore += 1;
+    else if (body.includes(alias)) entityScore += 1;
   }
   if (entityScore === 0) return 0;
 
   let score = entityScore;
   for (const kw of stateMatchKeywords(state)) {
-    if (section.body.includes(kw)) score += 1;
+    if (body.includes(kw)) score += 1;
   }
   return score;
 }
@@ -324,9 +455,18 @@ function findAiGapTagSpan(
   }
 
   if (best && bestScore > 0) {
-    const sentence = findBestSentenceSpan(best.body, gapStart + best.start, parts.entity, parts.state);
+    const { body: searchBody, bodyOffset } = getSectionSearchBody(best);
+    const sentence = findBestSentenceSpan(
+      searchBody,
+      gapStart + best.start + bodyOffset,
+      parts.entity,
+      parts.state
+    );
     if (sentence) return sentence;
-    return { start: gapStart + best.start, end: gapStart + best.end };
+    return {
+      start: gapStart + best.start + bodyOffset,
+      end: gapStart + best.start + bodyOffset + searchBody.length,
+    };
   }
 
   for (const alias of entityHeaderAliases(parts.entity)) {
@@ -339,16 +479,31 @@ function findAiGapTagSpan(
       const nextRel = after.search(/\n##\s/);
       const sectionEnd = nextRel === -1 ? gapText.length : sectionStart + 3 + nextRel;
       const sectionBody = gapText.slice(sectionStart, sectionEnd);
-      const sentence = findBestSentenceSpan(sectionBody, gapStart + sectionStart, parts.entity, parts.state);
+      const sectionSlice: GapSectionSlice = {
+        title: "",
+        start: sectionStart,
+        end: sectionEnd,
+        body: sectionBody,
+      };
+      const { body: searchBody, bodyOffset } = getSectionSearchBody(sectionSlice);
+      const sentence = findBestSentenceSpan(
+        searchBody,
+        gapStart + sectionStart + bodyOffset,
+        parts.entity,
+        parts.state
+      );
       if (sentence) return sentence;
-      return { start: gapStart + sectionStart, end: gapStart + sectionEnd };
+      return {
+        start: gapStart + sectionStart + bodyOffset,
+        end: gapStart + sectionStart + bodyOffset + searchBody.length,
+      };
     }
   }
 
   return null;
 }
 
-/** 将裁判输出中的标签与命中关系映射到 aiInput 文本区间 */
+/** 将裁判输出中的未命中标签映射到 aiInput 文本区间（命中不高亮） */
 export function resolveGapHighlights(
   aiInput: string,
   processDetails: string,
@@ -358,20 +513,8 @@ export function resolveGapHighlights(
   if (options?.scoreStatus === "pending" || options?.scoreStatus === "processing") return [];
 
   const spans: GapHighlightSpan[] = [];
-  const tags = extractBracketTags(processDetails);
-
-  for (const tag of tags) {
-    const located = findSpan(aiInput, 0, tag, "gap_tag", "意图标签");
-    if (located) spans.push(located);
-  }
 
   for (const line of processDetails.split("\n")) {
-    if (isSemanticHitLine(line)) {
-      for (const tag of extractBracketTags(line)) {
-        const located = findSpan(aiInput, 0, tag, "semantic_hit", line.trim().slice(0, 120));
-        if (located) spans.push(located);
-      }
-    }
     if (/冗余|幻觉|无关标签|废话/.test(line)) {
       for (const tag of extractBracketTags(line)) {
         const located = findSpan(aiInput, 0, tag, "redundancy", line.trim().slice(0, 120));
@@ -383,6 +526,7 @@ export function resolveGapHighlights(
   const aiGapSection = parseGapInputSections(aiInput).find((s) => s.key === "ai_gap");
   if (aiGapSection) {
     const gapText = aiInput.slice(aiGapSection.bodyStart, aiGapSection.bodyEnd);
+
     for (const { tag, reason } of parseStep3MissedAiTags(processDetails)) {
       const located = findAiGapTagSpan(gapText, aiGapSection.bodyStart, tag);
       if (!located) continue;
@@ -390,7 +534,7 @@ export function resolveGapHighlights(
         start: located.start,
         end: located.end,
         category: "semantic_miss",
-        reason: reason || `${tag} 未命中基准意图池`,
+        reason: reason || `${tag} 不命中基准意图池`,
       });
     }
   }

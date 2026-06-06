@@ -54,7 +54,7 @@ export async function POST(request: Request) {
     const llm = getSttReadingAssistLlmConfig();
     if (!llm) {
       return NextResponse.json(
-        { success: false, error: "服务端未配置 AIHUBMIX_API_KEY 或百炼兼容接口" },
+        { success: false, error: "服务端未配置 BAILIAN_API_KEY / DASHSCOPE_API_KEY（百炼兼容接口）" },
         { status: 500 }
       );
     }

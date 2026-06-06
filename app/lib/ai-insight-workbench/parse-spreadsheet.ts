@@ -1,6 +1,15 @@
 import * as XLSX from "xlsx";
 import { buildAiInputFromRow } from "./build-ai-input";
-import type { ParsedSheet, WorkbenchRow } from "./types";
+import type { ManualVerdict, ParsedSheet, WorkbenchRow } from "./types";
+
+function parseManualVerdict(raw: string): ManualVerdict {
+  const v = raw.trim().toLowerCase();
+  if (v === "agree" || v === "认同" || v === "✓" || v === "yes" || v === "y") return "agree";
+  if (v === "disagree" || v === "不认同" || v === "✗" || v === "x" || v === "no" || v === "n") {
+    return "disagree";
+  }
+  return "";
+}
 
 function normalizeHeaderRow(headerRow: unknown[]): string[] {
   const base = headerRow.map((cell, idx) => {
@@ -35,6 +44,8 @@ function appendWorkbenchFields(rawRows: Record<string, string>[]): WorkbenchRow[
     aiInput: buildAiInputFromRow(row),
     scoreStatus: "pending" as const,
     finalScore: "",
+    manualVerdict: parseManualVerdict(String(row.manualVerdict ?? "")),
+    manualReason: String(row.manualReason ?? "").trim(),
     processDetails: "",
   }));
 }
@@ -100,4 +111,17 @@ export function parseSpreadsheetFile(file: File): Promise<ParsedSheet> {
 
 export function getTableColumns(headers: string[]): string[] {
   return [...headers, "aiInput", "scoreStatus", "finalScore", "processDetails"];
+}
+
+/** 导出列：在 finalScore 后追加人工复核字段 */
+export function getExportColumns(headers: string[]): string[] {
+  return [
+    ...headers,
+    "aiInput",
+    "scoreStatus",
+    "finalScore",
+    "manualVerdict",
+    "manualReason",
+    "processDetails",
+  ];
 }

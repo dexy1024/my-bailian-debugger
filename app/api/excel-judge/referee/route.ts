@@ -260,7 +260,7 @@ export async function POST(request: Request) {
         extraColumns: [...EXPORT_EXTRA_COLUMNS],
         hint: apiKey
           ? "stubOnly=true"
-          : "未检测到 AIHUBMIX_API_KEY 或 BAILIAN_API_KEY / DASHSCOPE_API_KEY",
+          : "未检测到 BAILIAN_API_KEY 或 DASHSCOPE_API_KEY（百炼 OpenAI 兼容接口）",
       },
       results,
     });

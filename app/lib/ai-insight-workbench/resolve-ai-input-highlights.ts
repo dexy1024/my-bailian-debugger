@@ -2,7 +2,7 @@ import type { ScoreStatus } from "@/app/lib/ai-insight-workbench/types";
 
 /**
  * aiInput 扣分高亮来源（与 finalScore 列无直接绑定）：
- * 1. parseAiInputIssues(processDetails) — 解析裁判四步输出里的扣分明细
+ * 1. parseAiInputIssues(processDetails) — 解析裁判五步输出里的扣分明细
  * 2. inferBabyKitWeaponMismatchIssues / inferCosmeticsApparelSizeIssues — 前端规则兜底（仅打分后启用）
  * 3. detectPlanItemsMissingWeapon — 颗粒度兜底（仅裁判已判扣分时）
  *
@@ -813,8 +813,9 @@ export function parseAiInputIssues(processDetails: string): AiInputIssue[] {
     issues.push(issue);
   };
 
-  // 第四步：惩罚扣分明细
-  const penaltyBlock = text.split(/第四步|🏆/).pop() ?? text;
+  // 第五步：惩罚扣分明细（兼容旧版第四步打分输出）
+  const penaltyBlock =
+    text.split(/第五步|🏆/).pop() ?? text.split(/第四步|🏆/).pop() ?? text;
   for (const line of penaltyBlock.split("\n")) {
     const trimmed = line.trim();
     if (!trimmed) continue;
@@ -935,7 +936,7 @@ export function parseAiInputIssues(processDetails: string): AiInputIssue[] {
 
   // 第三步：未咬合缺口（仅显式未命中，且排除已命中标签）
   const step3Block = (() => {
-    const parts = text.split(/第四步|🏆/);
+    const parts = text.split(/第四步|👤|🏆/);
     const head = parts[0] ?? text;
     const idx = head.search(/第三步|🔍/);
     return idx >= 0 ? head.slice(idx) : "";
@@ -994,37 +995,64 @@ export function parseAiInputIssues(processDetails: string): AiInputIssue[] {
 }
 
 export type AiInputDisplaySection = {
-  key: "gap" | "plan";
+  key: "gap" | "plan" | "humanPlan";
   title: string;
   bodyStart: number;
   bodyEnd: number;
 };
 
-/** 解析 aiInput 的展示分段（缺口分析 / 行动计划） */
+type AiInputSectionKey = AiInputDisplaySection["key"];
+
+const AI_INPUT_SECTION_DEFS: ReadonlyArray<{
+  key: AiInputSectionKey;
+  title: string;
+  pattern: RegExp;
+}> = [
+  { key: "plan", title: "AI 行动计划", pattern: /\[AI_行动计划\]\s*[:：]/ },
+  { key: "gap", title: "AI 缺口分析", pattern: /\[AI_缺口分析\]\s*[:：]/ },
+  { key: "humanPlan", title: "人工行动计划", pattern: /\[人工_行动计划\]\s*[:：]/ },
+];
+
+function findAiInputSectionBounds(aiInput: string): Partial<
+  Record<AiInputSectionKey, { bodyStart: number; bodyEnd: number }>
+> {
+  const markers = AI_INPUT_SECTION_DEFS.flatMap((def) => {
+    const match = aiInput.match(def.pattern);
+    if (match?.index == null) return [];
+    return [
+      {
+        key: def.key,
+        markerStart: match.index,
+        bodyStart: match.index + match[0].length,
+      },
+    ];
+  }).sort((a, b) => a.markerStart - b.markerStart);
+
+  const bounds: Partial<Record<AiInputSectionKey, { bodyStart: number; bodyEnd: number }>> = {};
+  markers.forEach((marker, index) => {
+    bounds[marker.key] = {
+      bodyStart: marker.bodyStart,
+      bodyEnd: markers[index + 1]?.markerStart ?? aiInput.length,
+    };
+  });
+  return bounds;
+}
+
+/** 解析 aiInput 的展示分段（AI 行动计划置顶） */
 export function parseAiInputDisplaySections(aiInput: string): AiInputDisplaySection[] {
-  const gapMarker = aiInput.match(/\[AI_缺口分析\]\s*[:：]/);
-  const planMarker = aiInput.match(/\[AI_行动计划\]\s*[:：]/);
-  const sections: AiInputDisplaySection[] = [];
-
-  if (gapMarker?.index != null) {
-    sections.push({
-      key: "gap",
-      title: "AI 缺口分析",
-      bodyStart: gapMarker.index + gapMarker[0].length,
-      bodyEnd: planMarker?.index ?? aiInput.length,
-    });
-  }
-
-  if (planMarker?.index != null) {
-    sections.push({
-      key: "plan",
-      title: "AI 行动计划",
-      bodyStart: planMarker.index + planMarker[0].length,
-      bodyEnd: aiInput.length,
-    });
-  }
-
-  return sections;
+  const bounds = findAiInputSectionBounds(aiInput);
+  return AI_INPUT_SECTION_DEFS.flatMap((def) => {
+    const section = bounds[def.key];
+    if (!section) return [];
+    return [
+      {
+        key: def.key,
+        title: def.title,
+        bodyStart: section.bodyStart,
+        bodyEnd: section.bodyEnd,
+      },
+    ];
+  });
 }
 
 function splitAiInputSections(aiInput: string): {
@@ -1033,17 +1061,16 @@ function splitAiInputSections(aiInput: string): {
   planStart: number;
   planText: string;
 } {
-  const gapMarker = aiInput.match(/\[AI_缺口分析\]\s*[:：]?/);
-  const planMarker = aiInput.match(/\[AI_行动计划\]\s*[:：]?/);
+  const bounds = findAiInputSectionBounds(aiInput);
+  const gap = bounds.gap;
+  const plan = bounds.plan;
 
-  const gapStart = gapMarker?.index != null ? gapMarker.index + gapMarker[0].length : 0;
-  const planStart =
-    planMarker?.index != null ? planMarker.index + planMarker[0].length : aiInput.length;
-
-  const gapText = aiInput.slice(gapStart, planMarker?.index ?? aiInput.length);
-  const planText = aiInput.slice(planStart);
-
-  return { gapStart, gapText, planStart, planText };
+  return {
+    gapStart: gap?.bodyStart ?? 0,
+    gapText: gap ? aiInput.slice(gap.bodyStart, gap.bodyEnd) : "",
+    planStart: plan?.bodyStart ?? aiInput.length,
+    planText: plan ? aiInput.slice(plan.bodyStart, plan.bodyEnd) : "",
+  };
 }
 
 function splitNumberedItems(text: string): Array<{ index: number; start: number; end: number }> {

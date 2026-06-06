@@ -14,6 +14,7 @@ import type { ScoreStatus } from "@/app/lib/ai-insight-workbench/types";
 const SECTION_HEADER_CLASS: Record<AiInputDisplaySection["key"], string> = {
   gap: "border-amber-500/35 bg-amber-500/12 text-amber-200",
   plan: "border-sky-500/35 bg-sky-500/12 text-sky-200",
+  humanPlan: "border-emerald-500/35 bg-emerald-500/12 text-emerald-200",
 };
 
 function renderHighlightedText(text: string, spans: AiInputHighlightSpan[]): ReactNode {
